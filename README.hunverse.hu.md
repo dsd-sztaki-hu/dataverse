@@ -2,6 +2,8 @@
 
 [English](README.hunverse.md) · [Magyar](README.hunverse.hu.md)
 
+**Verziók:** [6.9](https://github.com/dsd-sztaki-hu/dataverse/blob/hunverse-6.9/README.hunverse.hu.md) · [6.10.1](https://github.com/dsd-sztaki-hu/dataverse/blob/hunverse-6.10.1/README.hunverse.hu.md) · [6.11](https://github.com/dsd-sztaki-hu/dataverse/blob/hunverse-6.11/README.hunverse.hu.md) · **6.12.1**
+
 <img src="src/main/docker/branding/hunverse-readme-logo.png" alt="Hunverse" width="2432">
 
 Hunverse — a magyar Dataverse.
@@ -12,7 +14,7 @@ A Hunverse ennek a kibővített Dataverse szoftvernek a magyar kutatói közöss
 
 Ez mindenben megegyezik az ARP-ban is futó példánnyal, viszont most minden kutatónak és intézménynek lehetővé válik ennek telepítése és használata oly módon, hogy alapból megkapják az integrációt az ARP szolgáltatásaival. Vagyis, minden Hunverse felhasználó ugyanazon séma regiszterben tárolt sémával tud dolgozni, azokat meg tudják  osztani egymással, az ARP-ban megismert módon tudják az adataikat RO-Crate segítségével - akár fájl szinten is - még részletesebben metaadatolni, valamint egy adott Hunverse installációban keletkező adatcsomagok automatikusan kereshetővé válnak az ARP Közös Keresőben, ami a magyar kutatási adatok federált gyűjtőhelye.
 
-A Hunverse minden intézmény számára testreszabható mind a kinézetét, mind egyes szolgáltatásait tekintve a Dataverse által alapból nyújtott lehetőségek segítségével. Így saját autentikáció, perzisztens azonosító szolgáltatás, vagy egyéb kényelmi kiegészíthetők telepíthetők a Hunversebe igény szerint. Lásd a [Dataverse 6.9 telepítési útmutatót](https://guides.dataverse.org/en/6.9/installation/index.html).
+A Hunverse minden intézmény számára testreszabható mind a kinézetét, mind egyes szolgáltatásait tekintve a Dataverse által alapból nyújtott lehetőségek segítségével. Így saját autentikáció, perzisztens azonosító szolgáltatás, vagy egyéb kényelmi kiegészíthetők telepíthetők a Hunversebe igény szerint. Lásd a [Dataverse 6.12.1 telepítési útmutatót](https://guides.dataverse.org/en/6.12.1/installation/index.html).
 
 Az ARP projekt folyamatosan biztosítja a Hunverse frissítését az újabb és újabb Dataverse kiadásoknak megfelelően.
 
@@ -64,13 +66,13 @@ A gazdagépnek kimenő internetkapcsolat szükséges ahhoz, hogy a Compose le tu
 
 A Hunverse futtatásához nem szükséges a teljes repozitórium letöltése. A két alábbi fájl letöltése egy üres mappába elegendő.
 
-- [hunverse-compose.yml](https://raw.githubusercontent.com/dsd-sztaki-hu/dataverse/refs/heads/hunverse-6.9/hunverse-compose.yml)
-- [.env.example](https://raw.githubusercontent.com/dsd-sztaki-hu/dataverse/refs/heads/hunverse-6.9/.env.example)
+- [hunverse-compose.yml](https://raw.githubusercontent.com/dsd-sztaki-hu/dataverse/refs/heads/hunverse-6.12.1/hunverse-compose.yml)
+- [.env.example](https://raw.githubusercontent.com/dsd-sztaki-hu/dataverse/refs/heads/hunverse-6.12.1/.env.example)
 
 ```bash
 mkdir hunverse && cd hunverse
-curl -fsSLO https://raw.githubusercontent.com/dsd-sztaki-hu/dataverse/refs/heads/hunverse-6.9/hunverse-compose.yml
-curl -fsSLO https://raw.githubusercontent.com/dsd-sztaki-hu/dataverse/refs/heads/hunverse-6.9/.env.example
+curl -fsSLO https://raw.githubusercontent.com/dsd-sztaki-hu/dataverse/refs/heads/hunverse-6.12.1/hunverse-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/dsd-sztaki-hu/dataverse/refs/heads/hunverse-6.12.1/.env.example
 ```
 
 A beállítások többségének van alapértéke, ezért a Hunverse a `.env.example` `.env` névre másolása és az `ARP_CEDAR_PROXY_API_KEY` megadása után azonnal indítható.
@@ -109,7 +111,7 @@ Docker-memória (GB) ≈ (3 × a legnagyobb fájl GB-ban + 4) / 0.3
 
 Kisebb gépen érdemes korlátozni a heap méretét, mivel alapértelmezés szerint a Docker számára rendelkezésre álló memória 70%-át használhatja. Ehhez a `dataverse` szolgáltatásnál a `MEM_MAX_RAM_PERCENTAGE` értékét kell beállítani. **16 GB** memória esetén a `40` érték körülbelül **6 GB-ra** korlátozza a heap méretét, így nagyjából **10 GB** marad a `/tmp` és a többi szolgáltatás számára. A legnagyobb feldolgozható fájl méretét ez a fennmaradó memória korlátozza.
 
-A `MEM_MAX_RAM_PERCENTAGE` az alapimage egyik hangolható beállítása. A [Dataverse 6.9 alapimage hangolható értékei](https://guides.dataverse.org/en/6.9/container/base-image.html#tunables) további olyan környezeti változókat sorolnak fel, amelyekkel a `dataverse` szolgáltatás JVM-je, a heap dumpok és a Payara működése hangolható.
+A `MEM_MAX_RAM_PERCENTAGE` az alapimage egyik hangolható beállítása. A [Dataverse 6.12.1 alapimage hangolható értékei](https://guides.dataverse.org/en/6.12.1/container/base-image.html#tunables) további olyan környezeti változókat sorolnak fel, amelyekkel a `dataverse` szolgáltatás JVM-je, a heap dumpok és a Payara működése hangolható.
 
 A `/dumps` könyvtárba csak akkor kerül heap dump, ha az `ENABLE_DUMPS=1` be van állítva. A heap dump létrehozásához nagyjából a heap méretével megegyező mennyiségű szabad RAM szükséges. Emellett a `/dumps` csatolása alapértelmezés szerint a Docker számára rendelkezésre álló memória felére van korlátozva.
 
@@ -182,7 +184,7 @@ A `hunverse-compose.yml` fájlban alapértelmezés szerint az alábbi értékek 
 * Az `smtp` szolgáltatás (MailDev), valamint a `25`-ös és `1080`-as port közzé van téve. További információ a [Levelezés](#levelezés) szakaszban található.
 * A bootstrap nem biztonságos módban fut, így a gazdagépről indított adminisztrációs API-hívásokhoz nincs szükség unblock kulcsra.
 
-A telepítés a Dataverse 6.9 konfigurációs útmutatójának [Securing Your Installation](https://guides.dataverse.org/en/6.9/installation/config.html#securing-your-installation) fejezete alapján tovább konfigurálható és biztonságosabbá tehető.
+A telepítés a Dataverse 6.12.1 konfigurációs útmutatójának [Securing Your Installation](https://guides.dataverse.org/en/6.12.1/installation/config.html#securing-your-installation) fejezete alapján tovább konfigurálható és biztonságosabbá tehető.
 
 
 ### CEDAR
@@ -195,7 +197,7 @@ CEDAR_IMPORT_FOLDER_ID=https://repo.schema.researchdata.hu/folders/49ba90b3-86ee
 ### Dataverse
 
 ```bash
-DATAVERSE_IMAGE=harbor.sztaki.hu/arp/hunverse:6.9
+DATAVERSE_IMAGE=harbor.sztaki.hu/arp/hunverse:6.12.1
 MACHINE_IP=localhost  # az oldal URL-je http://${MACHINE_IP}:8080; másik gépről történő eléréshez elérhető IP-cím szükséges
 ARP_CEDAR_DOMAIN=schema.researchdata.hu  # üzemeltetett sémaregiszter
 ARP_CEDAR_PROXY_API_KEY=  # lásd: A CEDAR API-kulcs megkeresése
@@ -206,7 +208,7 @@ TERMINOLOGY_URL_ONTOLOGIES=https://terminology.schema.researchdata.hu/bioportal/
 ARP_W3ID_BASE=https://w3id.org/arp/dev
 ARP_LANG_PACKS_UPDATE_ON_START=true  # en_US / hu_HU ráhelyezése a GitHubról a /dv/langBundles könyvtárra
 ARP_LANG_PACKS_REPO_URL=https://github.com/dsd-sztaki-hu/dataverse-language-packs
-ARP_LANG_PACKS_REF=hunverse-v6.9
+ARP_LANG_PACKS_REF=hunverse-v6.12.1
 DATAVERSE_DB_USER=dataverse  # egyezzen a postgres értékével
 DATAVERSE_DB_PASSWORD=secret  # egyezzen a postgres értékével
 DATAVERSE_CORS_ORIGIN=*  # élesítés előtt módosítandó
@@ -398,7 +400,7 @@ DATAVERSE_MAIL_DEBUG=true
 
 Ezután újra kell futtatni a fenti `docker compose` parancsot, majd ellenőrizni kell a Dataverse naplóját.
 
-További levelezési beállítások a [SMTP/Email Configuration](https://guides.dataverse.org/en/6.9/installation/config.html#smtp-email-configuration) fejezetben találhatók.
+További levelezési beállítások a [SMTP/Email Configuration](https://guides.dataverse.org/en/6.12.1/installation/config.html#smtp-email-configuration) fejezetben találhatók.
 
 
 ## arp-setup
@@ -413,7 +415,7 @@ Megvárja az `/api/info/version` választ és a gyökér dataverse-t, majd PUT-t
 - `:HeaderCustomizationFile`, `:FooterCustomizationFile`, `:StyleCustomizationFile`, `:LogoCustomizationFile`
 - `:Languages`, `:MetadataLanguages` (angol + magyar)
 
-Ha az `ARP_CEDAR_PROXY_API_KEY` és a `CEDAR_IMPORT_FOLDER_ID` is meg van adva, a nyilvános mappa sablonjait importálja az `importTemplatesFromCedarFolder` hívással. Minden sablonnál a legfrissebb erőforrást veszi, ha annak `pav:version` értéke megegyezik a telepítés Dataverse-verziójával; különben a `pav:derivedFrom` láncon halad, amíg egyező verziót nem talál. A záró `.0` részeket figyelmen kívül hagyja, így a CEDAR `6.10.0` egyezik a `6.10` telepítéssel. Ha bármelyik változó üres, a beállítások akkor is érvényesülnek, de az importálás kimarad.
+Ha az `ARP_CEDAR_PROXY_API_KEY` és a `CEDAR_IMPORT_FOLDER_ID` is meg van adva, a nyilvános mappa sablonjait importálja az `importTemplatesFromCedarFolder` hívással. Minden sablonnál a legfrissebb erőforrást veszi, ha annak `pav:version` értéke megegyezik a telepítés Dataverse-verziójával; különben a `pav:derivedFrom` láncon halad, amíg egyező verziót nem talál. A záró `.0` részeket figyelmen kívül hagyja, így a CEDAR `6.12.1.0` egyezik a `6.12.1` telepítéssel. Ha bármelyik változó üres, a beállítások akkor is érvényesülnek, de az importálás kimarad.
 
 A kontrollált szótárak értékeit is a CEDAR-sablonok határozzák meg. Egy blokk importálása után az import törli a kontrollált szótáras mezők azon értékeit, amelyek nem szerepelnek a sablonban. Ha egy értéket adatcsomag, adatcsomag-sablon vagy gyűjtemény még használ, az megmarad. A külső szótárakat használó mezőket nem módosítja. A válasz és az `arp-setup` naplója mezőnként felsorolja, hány érték törlődött, és mely használt értékek maradtak meg. Így lesz a citation `language` mezőben a bootstrap által betöltött ~7900 ISO 639-3 nyelvből az ARP citation-sablonok 422 ISO 639-2 nyelve: új telepítésnél az első `arp-setup` futáskor, meglévőnél az image frissítése utáni első `arp-setup` futáskor.
 
@@ -452,7 +454,7 @@ Ha nincs megadva JSON-törzs, a compose konfigurációjában és az `ArpConfig` 
 ```bash
 curl -X POST 'http://localhost:8080/api/admin/langPacks/update' \
   -H 'Content-Type: application/json' \
-  -d '{"repoUrl":"https://github.com/dsd-sztaki-hu/dataverse-language-packs","ref":"hunverse-v6.9"}'
+  -d '{"repoUrl":"https://github.com/dsd-sztaki-hu/dataverse-language-packs","ref":"hunverse-v6.12.1"}'
 ```
 
 ### CEDAR-sablonok
@@ -521,11 +523,11 @@ tmpfs (a konténer leállításakor törlődik): a Dataverse `/dumps` és `/tmp`
 
 | Szolgáltatás | Image |
 |---|---|
-| `dataverse` | `harbor.sztaki.hu/arp/hunverse:6.9` |
-| `bootstrap` | `gdcc/configbaker:6.9-noble-r6` |
-| `arp-setup` | `gdcc/configbaker:6.9-noble-r6` |
-| `dv_initializer` | `gdcc/configbaker:6.9-noble-r6` |
-| `solr_initializer` | `gdcc/configbaker:6.9-noble-r6` |
+| `dataverse` | `harbor.sztaki.hu/arp/hunverse:6.12.1` |
+| `bootstrap` | `gdcc/configbaker:6.12.1-noble-r4` |
+| `arp-setup` | `gdcc/configbaker:6.12.1-noble-r4` |
+| `dv_initializer` | `gdcc/configbaker:6.12.1-noble-r4` |
+| `solr_initializer` | `gdcc/configbaker:6.12.1-noble-r4` |
 | `postgres` | `postgres:16` |
 | `solr` | `solr:9.8.0` |
 | `smtp` | `maildev/maildev:2.0.5` |
