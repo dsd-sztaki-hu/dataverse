@@ -2,6 +2,8 @@
 
 [English](README.hunverse.md) · [Magyar](README.hunverse.hu.md)
 
+**Versions:** **6.9** · [6.10.1](https://github.com/dsd-sztaki-hu/dataverse/blob/hunverse-6.10.1/README.hunverse.md) · [6.11](https://github.com/dsd-sztaki-hu/dataverse/blob/hunverse-6.11/README.hunverse.md) · [6.12.1](https://github.com/dsd-sztaki-hu/dataverse/blob/hunverse-6.12.1/README.hunverse.md)
+
 <img src="src/main/docker/branding/hunverse-readme-logo.png" alt="Hunverse" width="2432">
 
 Hunverse — the Hungarian Dataverse.
