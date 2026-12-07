@@ -2,6 +2,8 @@
 
 [English](README.hunverse.md) · [Magyar](README.hunverse.hu.md)
 
+**Versions:** [6.9](https://github.com/dsd-sztaki-hu/dataverse/blob/hunverse-6.9/README.hunverse.md) · **6.10.1** · [6.11](https://github.com/dsd-sztaki-hu/dataverse/blob/hunverse-6.11/README.hunverse.md) · [6.12.1](https://github.com/dsd-sztaki-hu/dataverse/blob/hunverse-6.12.1/README.hunverse.md)
+
 <img src="src/main/docker/branding/hunverse-readme-logo.png" alt="Hunverse" width="2432">
 
 Hunverse — the Hungarian Dataverse.
@@ -12,7 +14,7 @@ Hunverse is the open-source release of this extended Dataverse software, made fo
 
 It matches the instance running in ARP in every respect. Any researcher or institution can now install and use it with the ARP service integrations included by default. Every Hunverse user works with schemas stored in the same schema registry and can share those schemas with others. They can describe their data in more detail with RO-Crate — down to the file level — in the way already familiar from ARP. Data packages created in a Hunverse installation automatically become searchable in the [ARP Common Search](https://search.researchdata.hu), the federated collection point for Hungarian research data.
 
-Hunverse can be customized for each institution, both in appearance and in some of its services, using the options Dataverse provides by default. Custom authentication, a persistent identifier service, or other convenience add-ons can be installed as needed. See the [Dataverse 6.9 Installation Guide](https://guides.dataverse.org/en/6.9/installation/index.html).
+Hunverse can be customized for each institution, both in appearance and in some of its services, using the options Dataverse provides by default. Custom authentication, a persistent identifier service, or other convenience add-ons can be installed as needed. See the [Dataverse 6.10.1 Installation Guide](https://guides.dataverse.org/en/6.10.1/installation/index.html).
 
 The ARP project continuously keeps Hunverse up to date with newer Dataverse releases.
 
@@ -63,13 +65,13 @@ The host needs outbound internet access so Compose can pull the images and Hunve
 
 To run the stack you do not need to download the whole repository. Just download these two files into an empty directory, then follow the steps below.
 
-- [hunverse-compose.yml](https://raw.githubusercontent.com/dsd-sztaki-hu/dataverse/refs/heads/hunverse-6.9/hunverse-compose.yml)
-- [.env.example](https://raw.githubusercontent.com/dsd-sztaki-hu/dataverse/refs/heads/hunverse-6.9/.env.example)
+- [hunverse-compose.yml](https://raw.githubusercontent.com/dsd-sztaki-hu/dataverse/refs/heads/hunverse-6.10.1/hunverse-compose.yml)
+- [.env.example](https://raw.githubusercontent.com/dsd-sztaki-hu/dataverse/refs/heads/hunverse-6.10.1/.env.example)
 
 ```bash
 mkdir hunverse && cd hunverse
-curl -fsSLO https://raw.githubusercontent.com/dsd-sztaki-hu/dataverse/refs/heads/hunverse-6.9/hunverse-compose.yml
-curl -fsSLO https://raw.githubusercontent.com/dsd-sztaki-hu/dataverse/refs/heads/hunverse-6.9/.env.example
+curl -fsSLO https://raw.githubusercontent.com/dsd-sztaki-hu/dataverse/refs/heads/hunverse-6.10.1/hunverse-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/dsd-sztaki-hu/dataverse/refs/heads/hunverse-6.10.1/.env.example
 ```
 
 Most settings have defaults, so the stack can be started right after you copy `.env.example` to `.env` and set your `ARP_CEDAR_PROXY_API_KEY`.
@@ -104,7 +106,7 @@ Docker memory (GB) ≈ (3 × largest file in GB + 4) / 0.3
 
 To keep a smaller machine, cap the heap so it does not take 70% of Docker's RAM. Set `MEM_MAX_RAM_PERCENTAGE` on the `dataverse` service. On 16 GB, a value of `40` limits the heap to about 6 GB and leaves about 10 GB for `/tmp` and the other services. After that, the largest file that can be ingested is whatever still fits in the memory left over.
 
-`MEM_MAX_RAM_PERCENTAGE` is one of the base image tunables. The [Dataverse 6.9 base image tunables](https://guides.dataverse.org/en/6.9/container/base-image.html#tunables) list the other environment variables you can set on the `dataverse` service to tune the JVM, dumps, and Payara.
+`MEM_MAX_RAM_PERCENTAGE` is one of the base image tunables. The [Dataverse 6.10.1 base image tunables](https://guides.dataverse.org/en/6.10.1/container/base-image.html#tunables) list the other environment variables you can set on the `dataverse` service to tune the JVM, dumps, and Payara.
 
 `/dumps` receives a heap dump only when `ENABLE_DUMPS=1`. The dump needs about as much free RAM as the heap, and the mount stops at half of Docker's memory.
 
@@ -170,7 +172,7 @@ Hardcoded in `hunverse-compose.yml`:
 - The `smtp` service (MailDev) and its published ports 25 and 1080. See [Mail](#mail).
 - Bootstrap runs in insecure mode (admin API from the host needs no unblock key)
 
-You can further configure the installation and make it more secure by following [Securing Your Installation](https://guides.dataverse.org/en/6.9/installation/config.html#securing-your-installation) in the Dataverse 6.9 configuration guide.
+You can further configure the installation and make it more secure by following [Securing Your Installation](https://guides.dataverse.org/en/6.10.1/installation/config.html#securing-your-installation) in the Dataverse 6.10.1 configuration guide.
 
 ### CEDAR
 
@@ -182,7 +184,7 @@ CEDAR_IMPORT_FOLDER_ID=https://repo.schema.researchdata.hu/folders/49ba90b3-86ee
 ### Dataverse
 
 ```bash
-DATAVERSE_IMAGE=harbor.sztaki.hu/arp/hunverse:6.9
+DATAVERSE_IMAGE=harbor.sztaki.hu/arp/hunverse:6.10.1
 MACHINE_IP=localhost  # site URL becomes http://${MACHINE_IP}:8080; set a reachable IP if you open Hunverse from another machine
 ARP_CEDAR_DOMAIN=schema.researchdata.hu  # hosted schema registry
 ARP_CEDAR_PROXY_API_KEY=  # see Finding your CEDAR API Key
@@ -193,7 +195,7 @@ TERMINOLOGY_URL_ONTOLOGIES=https://terminology.schema.researchdata.hu/bioportal/
 ARP_W3ID_BASE=https://w3id.org/arp/dev
 ARP_LANG_PACKS_UPDATE_ON_START=true  # overlay en_US / hu_HU from GitHub onto /dv/langBundles
 ARP_LANG_PACKS_REPO_URL=https://github.com/dsd-sztaki-hu/dataverse-language-packs
-ARP_LANG_PACKS_REF=hunverse-v6.9
+ARP_LANG_PACKS_REF=hunverse-v6.10.1
 DATAVERSE_DB_USER=dataverse  # must match postgres
 DATAVERSE_DB_PASSWORD=secret  # must match postgres
 DATAVERSE_CORS_ORIGIN=*  # change before production
@@ -369,7 +371,7 @@ This removes the test inbox container after its service is commented out.
 
 Check it with a password reset for an account whose mailbox you can open. The message should arrive there.
 
-If it does not, add `DATAVERSE_MAIL_DEBUG=true` to `.env`, run the command above again, and read the Dataverse logs. More mail settings are listed in [SMTP/Email Configuration](https://guides.dataverse.org/en/6.9/installation/config.html#smtp-email-configuration).
+If it does not, add `DATAVERSE_MAIL_DEBUG=true` to `.env`, run the command above again, and read the Dataverse logs. More mail settings are listed in [SMTP/Email Configuration](https://guides.dataverse.org/en/6.10.1/installation/config.html#smtp-email-configuration).
 
 ## arp-setup
 
@@ -419,7 +421,7 @@ Overlays `en_US` / `hu_HU` from GitHub onto `/dv/langBundles`. Does not delete C
 ```bash
 curl -X POST 'http://localhost:8080/api/admin/langPacks/update' \
   -H 'Content-Type: application/json' \
-  -d '{"repoUrl":"https://github.com/dsd-sztaki-hu/dataverse-language-packs","ref":"hunverse-v6.9"}'
+  -d '{"repoUrl":"https://github.com/dsd-sztaki-hu/dataverse-language-packs","ref":"hunverse-v6.10.1"}'
 ```
 
 
@@ -490,11 +492,11 @@ tmpfs (wiped on container stop): Dataverse `/dumps` and `/tmp`, smtp `/mail`. `/
 
 | Service | Image |
 |---|---|
-| `dataverse` | `harbor.sztaki.hu/arp/hunverse:6.9` |
-| `bootstrap` | `gdcc/configbaker:6.9-noble-r6` |
-| `arp-setup` | `gdcc/configbaker:6.9-noble-r6` |
-| `dv_initializer` | `gdcc/configbaker:6.9-noble-r6` |
-| `solr_initializer` | `gdcc/configbaker:6.9-noble-r6` |
+| `dataverse` | `harbor.sztaki.hu/arp/hunverse:6.10.1` |
+| `bootstrap` | `gdcc/configbaker:6.10.1-noble-r11` |
+| `arp-setup` | `gdcc/configbaker:6.10.1-noble-r11` |
+| `dv_initializer` | `gdcc/configbaker:6.10.1-noble-r11` |
+| `solr_initializer` | `gdcc/configbaker:6.10.1-noble-r11` |
 | `postgres` | `postgres:16` |
 | `solr` | `solr:9.8.0` |
 | `smtp` | `maildev/maildev:2.0.5` |
