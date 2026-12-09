@@ -1005,6 +1005,7 @@ public class ArpApi extends AbstractApiBean {
             @Context ContainerRequestContext crc,
             @QueryParam("version") String version,
             @QueryParam("forceReload") @DefaultValue("false") boolean forceReload,
+            @QueryParam("lang") String lang,
             @PathParam("persistentId") String persistentId) throws WrappedResponse
     {
         // Get the dataset by pid so that we get is actual ID.
@@ -1024,6 +1025,17 @@ public class ArpApi extends AbstractApiBean {
                 if (req.getUser() instanceof PrivateUrlUser) {
                     privateUrlUser = true;
                 }
+            }
+            // A preview URL token only grants access to its own dataset
+            if (privateUrlUser && !dataset.getId().equals(((PrivateUrlUser) req.getUser()).getDatasetId())) {
+                return error(FORBIDDEN, "Insufficient permission.");
+            }
+            // Anonymized preview URL users get the RO-Crate with the anonymized fields withheld
+            List<String> anonymizedFieldNames;
+            try {
+                anonymizedFieldNames = roCrateServiceBean.getAnonymizedFieldNames(req.getUser());
+            } catch (IllegalStateException e) {
+                return error(FORBIDDEN, e.getMessage());
             }
             
             // The opened version is either the version that was requested if that is available to the user or the latest version accessible to the user.
@@ -1084,6 +1096,10 @@ public class ArpApi extends AbstractApiBean {
                             || !permissionService.userOn(authenticatedUser, dataset).has(Permission.EditDataset)
                             || (opened.isReleased() && !dataset.getLatestVersion().equals(opened));
                     t.extra("readonly", readonly);
+                    if (anonymizedFieldNames != null) {
+                        roCrateJson = roCrateServiceBean.anonymize(roCrateJson, anonymizedFieldNames, getRoCrateLocale(lang));
+                        readonly = true;
+                    }
                     if (readonly) {
                         resp = Response.ok(roCrateJson.toString());
                         resp = resp.header("X-Arp-RoCrate-Readonly", true)
@@ -1127,6 +1143,23 @@ public class ArpApi extends AbstractApiBean {
                 }
             }
         }, getRequestUser(crc));
+    }
+
+    /**
+     * Language for texts generated into the RO-Crate (e.g. "withheld" for anonymized fields):
+     * the lang query param sent by AROMA, or the Dataverse UI language of the session (AROMA runs in
+     * an iframe/tab on the same origin, so its requests carry the session cookie).
+     */
+    private Locale getRoCrateLocale(String lang) {
+        String code = lang;
+        if (code == null || code.isBlank()) {
+            try {
+                code = dataverseSession.getLocaleCode();
+            } catch (RuntimeException e) {
+                code = null;
+            }
+        }
+        return (code == null || code.isBlank()) ? Locale.ENGLISH : Locale.forLanguageTag(code.trim());
     }
 
     private boolean needToRegenerate(JsonObject roCrateJson) {

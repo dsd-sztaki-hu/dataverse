@@ -22,6 +22,8 @@ public class ApiKeyAuthMechanism implements AuthMechanism {
     public static final String DATAVERSE_API_KEY_REQUEST_PARAM_NAME = "key";
     public static final String RESPONSE_MESSAGE_BAD_API_KEY = "Bad API key";
     public static final String ACCESS_DATAFILE_PATH_PREFIX = "/access/datafile/";
+    // Read-only RO-Crate endpoint used by AROMA; the response is anonymized for anonymized preview URL users
+    public static final String ARP_ROCRATE_PATH_PREFIX = "/arp/rocrate/";
 
     @Inject
     protected PrivateUrlServiceBean privateUrlSvc;
@@ -42,7 +44,7 @@ public class ApiKeyAuthMechanism implements AuthMechanism {
         }
         PrivateUrlUser privateUrlUser = privateUrlSvc.getPrivateUrlUserFromToken(apiKey);
         if (privateUrlUser != null) {
-            checkAnonymizedAccessToRequestPath(containerRequestContext.getUriInfo().getPath(), privateUrlUser);
+            checkAnonymizedAccessToRequestPath(containerRequestContext.getMethod(), containerRequestContext.getUriInfo().getPath(), privateUrlUser);
             return privateUrlUser;
         }
         AuthenticatedUser authUser = authSvc.lookupUser(apiKey);
@@ -60,13 +62,17 @@ public class ApiKeyAuthMechanism implements AuthMechanism {
         return headerParamApiKey != null ? headerParamApiKey : queryParamApiKey;
     }
 
-    private void checkAnonymizedAccessToRequestPath(String requestPath, PrivateUrlUser privateUrlUser) throws WrappedUnauthorizedAuthErrorResponse {
+    private void checkAnonymizedAccessToRequestPath(String method, String requestPath, PrivateUrlUser privateUrlUser) throws WrappedUnauthorizedAuthErrorResponse {
         if (!privateUrlUser.hasAnonymizedAccess()) {
             return;
         }
+        String path = requestPath.startsWith("/") ? requestPath : "/" + requestPath;
         // For privateUrlUsers restricted to anonymized access, all api calls are off-limits except for those used in the UI
-        // to download the file or image thumbs
-        if (!(requestPath.startsWith(ACCESS_DATAFILE_PATH_PREFIX) && !requestPath.substring(ACCESS_DATAFILE_PATH_PREFIX.length()).contains("/"))) {
+        // to download the file or image thumbs, and the read-only (anonymized) RO-Crate used by AROMA
+        boolean isAccessDatafile = path.startsWith(ACCESS_DATAFILE_PATH_PREFIX)
+                && !path.substring(ACCESS_DATAFILE_PATH_PREFIX.length()).contains("/");
+        boolean isReadOnlyRoCrate = "GET".equalsIgnoreCase(method) && path.startsWith(ARP_ROCRATE_PATH_PREFIX);
+        if (!isAccessDatafile && !isReadOnlyRoCrate) {
             logger.info("Anonymized access request for " + requestPath);
             throw new WrappedUnauthorizedAuthErrorResponse(RESPONSE_MESSAGE_BAD_API_KEY);
         }
