@@ -7286,7 +7286,12 @@ public class DatasetPage implements java.io.Serializable {
         response.setHeader("Content-Disposition", "attachment;filename=\""+ roCrateZipName +"\"");
 
         OutputStream outputStream = response.getOutputStream();
-        outputStream.write(zipFolder(Path.of(roCrateServiceBean.getRoCrateFolder(workingVersion))));
+        if (isAnonymizedAccess()) {
+            // Same anonymized content as shown in AROMA
+            outputStream.write(zipFiles(roCrateServiceBean.getRoCrateFilesForDownload(workingVersion, session.getUser(), BundleUtil.getCurrentLocale())));
+        } else {
+            outputStream.write(zipFolder(Path.of(roCrateServiceBean.getRoCrateFolder(workingVersion))));
+        }
         outputStream.flush();
         outputStream.close();
 
@@ -7319,6 +7324,18 @@ public class DatasetPage implements java.io.Serializable {
         } else {
             logger.severe("An attempt was made to download an RO-Crate containing restricted files!");
         }
+    }
+
+    private static byte[] zipFiles(Map<String, byte[]> files) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(baos)) {
+            for (var file : files.entrySet()) {
+                zos.putNextEntry(new ZipEntry(file.getKey()));
+                zos.write(file.getValue());
+                zos.closeEntry();
+            }
+        }
+        return baos.toByteArray();
     }
 
     private static byte[] zipFolder(Path sourceFolderPath) throws Exception {

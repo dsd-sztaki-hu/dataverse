@@ -2832,7 +2832,7 @@ public class Access extends AbstractApiBean {
                 }
 
                 //Add the ro-crate-metadata.json and the preview to the .zip
-                addRoCrateFilesToZipStream(zipper, dataset, version);
+                addRoCrateFilesToZipStream(zipper, dataset, version, user);
 
                 // This will add the generated File Manifest to the zipped output,
                 // then flush and close the stream:
@@ -2852,22 +2852,39 @@ public class Access extends AbstractApiBean {
 
     }
 
-    private void addRoCrateFilesToZipStream(DataFileZipper zipper, Dataset dataset, String version) throws IOException {
+    private void addRoCrateFilesToZipStream(DataFileZipper zipper, Dataset dataset, String version, User user) throws IOException {
         DatasetVersion dsVersion = dataset.getVersions().stream().filter(dsv -> Objects.equals(dsv.getFriendlyVersionNumber(), version)).findFirst().orElse(dataset.getLatestVersionForCopy());
-        var roCratePath = Paths.get(roCrateServiceBean.getRoCratePath(dsVersion));
-        byte[] roCrateBytes = Files.exists(roCratePath) ? Files.readAllBytes(roCratePath) : null;
+        // Anonymized preview URL users get the anonymized RO-Crate, the same as in AROMA
+        Map<String, byte[]> roCrateFiles;
+        try {
+            roCrateFiles = roCrateServiceBean.getRoCrateFilesForDownload(dsVersion, user, getSessionLocale());
+        } catch (IllegalStateException e) {
+            // anonymized access without the anonymized field names configured: never return the original metadata
+            logger.warning("RO-Crate metadata left out of the download: " + e.getMessage());
+            return;
+        }
+
+        byte[] roCrateBytes = roCrateFiles.get(ArpServiceBean.RO_CRATE_METADATA_JSON_NAME);
         String metadataFileName = arpConfig.get("arp.rocrate.metadata.name");
         String metadataMimeType = "application/json";
         if (roCrateBytes != null) {
             zipper.addRoCrateToZipStream(roCrateBytes, metadataFileName, metadataMimeType);   
         }
 
-        var previewPath = Paths.get(roCrateServiceBean.getRoCrateHtmlPreviewPath(dsVersion));
-        byte[] roCrateHtmlPreviewBytes = Files.exists(previewPath) ? Files.readAllBytes(previewPath) : null;
         String previewFileName = arpConfig.get("arp.rocrate.html.preview.name");
+        byte[] roCrateHtmlPreviewBytes = roCrateFiles.get(previewFileName);
         String previewMimeType = "text/html";
         if (roCrateHtmlPreviewBytes != null) {
             zipper.addRoCrateToZipStream(roCrateHtmlPreviewBytes, previewFileName, previewMimeType);
+        }
+    }
+
+    private Locale getSessionLocale() {
+        try {
+            String code = session.getLocaleCode();
+            return code == null || code.isBlank() ? Locale.ENGLISH : Locale.forLanguageTag(code);
+        } catch (RuntimeException e) {
+            return Locale.ENGLISH;
         }
     }
 
