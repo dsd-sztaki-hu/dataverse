@@ -8,6 +8,12 @@ import edu.harvard.iq.dataverse.*;
 import edu.harvard.iq.dataverse.api.arp.util.StorageUtils;
 import edu.harvard.iq.dataverse.arp.ArpConfig;
 import edu.harvard.iq.dataverse.arp.ArpServiceBean;
+import edu.harvard.iq.dataverse.authorization.users.PrivateUrlUser;
+import edu.harvard.iq.dataverse.authorization.users.User;
+import edu.harvard.iq.dataverse.settings.SettingsServiceBean;
+import edu.harvard.iq.dataverse.util.BundleUtil;
+import edu.harvard.iq.dataverse.util.ListSplitUtil;
+import edu.kit.datamanager.ro_crate.preview.PreviewGenerator;
 import edu.kit.datamanager.ro_crate.RoCrate;
 import edu.kit.datamanager.ro_crate.entities.AbstractEntity;
 import edu.kit.datamanager.ro_crate.entities.data.RootDataEntity;
@@ -40,6 +46,9 @@ public class RoCrateServiceBean {
 
     @EJB
     ArpConfig arpConfig;
+
+    @EJB
+    SettingsServiceBean settingsService;
 
     public static final String FILE_TAGS_CONTEXT_URI = "https://dataverse.org/schema/file/tags";
 
@@ -357,6 +366,66 @@ public class RoCrateServiceBean {
         } else if (node.isArray()) {
             node.forEach(idObj -> replaceIdNode(idObj, oldId, newId));
         }
+    }
+
+    /**
+     * The field type names that must be withheld from the RO-Crate for this user, or null if the user is not
+     * an anonymized preview URL user (i.e. the RO-Crate can be shown as is).
+     *
+     * @throws IllegalStateException if the user has anonymized access, but anonymized access is not configured
+     */
+    public List<String> getAnonymizedFieldNames(User user) {
+        if (!(user instanceof PrivateUrlUser privateUrlUser) || !privateUrlUser.hasAnonymizedAccess()) {
+            return null;
+        }
+        String anonymizedFieldTypeNames = settingsService.getValueForKey(SettingsServiceBean.Key.AnonymizedFieldTypeNames);
+        if (anonymizedFieldTypeNames == null) {
+            throw new IllegalStateException("Anonymized Access not enabled");
+        }
+        return ListSplitUtil.split(anonymizedFieldTypeNames);
+    }
+
+    public JsonNode anonymize(JsonNode roCrateJson, List<String> anonymizedFieldNames, Locale locale) {
+        return RoCrateAnonymizer.anonymize(roCrateJson, anonymizedFieldNames,
+                BundleUtil.getStringFromBundle("dataset.anonymized.withheld", locale));
+    }
+
+    /**
+     * The RO-Crate files (file name -> content) of a version as they may be downloaded by the given user.
+     * For anonymized preview URL users the metadata JSON is anonymized and the HTML preview is regenerated from
+     * the anonymized JSON; if that fails the preview is left out rather than leaking the original one. Other
+     * files of the crate folder are not included for them either.
+     */
+    public Map<String, byte[]> getRoCrateFilesForDownload(DatasetVersion version, User user, Locale locale) throws IOException {
+        String metadataName = ArpServiceBean.RO_CRATE_METADATA_JSON_NAME;
+        String previewName = arpConfig.get("arp.rocrate.html.preview.name");
+        var metadataPath = Paths.get(getRoCratePath(version));
+        var previewPath = Paths.get(getRoCrateHtmlPreviewPath(version));
+        Map<String, byte[]> result = new LinkedHashMap<>();
+
+        List<String> anonymizedFieldNames = getAnonymizedFieldNames(user);
+        if (anonymizedFieldNames == null) {
+            if (Files.exists(metadataPath)) {
+                result.put(metadataName, Files.readAllBytes(metadataPath));
+            }
+            if (Files.exists(previewPath)) {
+                result.put(previewName, Files.readAllBytes(previewPath));
+            }
+            return result;
+        }
+
+        if (!Files.exists(metadataPath)) {
+            return result;
+        }
+        JsonNode anonymized = anonymize(readRoCrateJson(metadataPath.toString()), anonymizedFieldNames, locale);
+        String anonymizedJson = new ObjectMapper().writerWithDefaultPrettyPrinter().writeValueAsString(anonymized);
+        result.put(metadataName, anonymizedJson.getBytes(StandardCharsets.UTF_8));
+        try {
+            result.put(previewName, PreviewGenerator.generatePreviewHtml(anonymizedJson).getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            logger.warning("Could not generate the anonymized RO-Crate preview, leaving it out of the download: " + e.getMessage());
+        }
+        return result;
     }
 
 }
