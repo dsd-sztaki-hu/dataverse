@@ -2145,36 +2145,195 @@ public class ArpServiceBean implements java.io.Serializable {
         }
     }
     
+    /**
+     * Sets the translations of one field. A Hungarian text in the template ({@code hunLabel}/{@code hunDescription})
+     * wins. Without one, the value already in hunTranslations (loaded from the language pack) is kept, and the
+     * "(magyarul)" placeholder is only written when there is no Hungarian translation at all.
+     */
     private static void setTranslations(JsonObject actProp, Map<String, String> hunTranslations, Map<String, String> enTranslations) {
         String dftName = getJsonElement(actProp, "schema:name").getAsString().replace(":", ".");
+        String titleKey = String.format("datasetfieldtype.%1$s.title", dftName);
+        String descriptionKey = String.format("datasetfieldtype.%1$s.description", dftName);
 
         //Label
-        if (actProp.has("skos:prefLabel")) {
-            String prefLabel = getJsonElement(actProp, "skos:prefLabel").getAsString();
-            enTranslations.put(String.format("datasetfieldtype.%1$s.title", dftName), prefLabel);
-            hunTranslations.put(String.format("datasetfieldtype.%1$s.title", dftName), prefLabel + " (magyarul)");
-        } else {
-            String name = getJsonElement(actProp, "schema:name").getAsString();
-            enTranslations.put(String.format("datasetfieldtype.%1$s.title", dftName), name);
-            hunTranslations.put(String.format("datasetfieldtype.%1$s.title", dftName), name + " (magyarul)");
-        }
-
-        // Use the Hungarian label if it exists
-        if (actProp.has("hunLabel")) {
-            String hunLabel = getJsonElement(actProp, "hunLabel").getAsString();
-            hunTranslations.put(String.format("datasetfieldtype.%1$s.title", dftName), hunLabel);
-        }
+        String enLabel = actProp.has("skos:prefLabel")
+                ? getJsonElement(actProp, "skos:prefLabel").getAsString()
+                : getJsonElement(actProp, "schema:name").getAsString();
+        enTranslations.put(titleKey, enLabel);
+        setHunTranslation(hunTranslations, titleKey, getHunText(actProp, "hunLabel"), enLabel);
 
         // Help text / tip
         String description = getJsonElement(actProp, "schema:description").getAsString();
-        enTranslations.put(String.format("datasetfieldtype.%1$s.description", dftName), description);
+        enTranslations.put(descriptionKey, description);
+        setHunTranslation(hunTranslations, descriptionKey, getHunText(actProp, "hunDescription"), description);
+    }
 
-        if (actProp.has("hunDescription")) {
-            hunTranslations.put(String.format("datasetfieldtype.%1$s.description", dftName),
-                    actProp.get("hunDescription").getAsString());
-        } else {
-            hunTranslations.put(String.format("datasetfieldtype.%1$s.description", dftName), description + " (magyarul)");
+    private static void setHunTranslation(Map<String, String> hunTranslations, String key, String templateHunText, String enText) {
+        if (templateHunText != null) {
+            hunTranslations.put(key, templateHunText);
+        } else if (!isRealHunTranslation(hunTranslations.get(key))) {
+            hunTranslations.put(key, enText + HUN_PLACEHOLDER_SUFFIX);
         }
+    }
+
+    /**
+     * Appended to the English text when there is no Hungarian translation.
+     */
+    public static final String HUN_PLACEHOLDER_SUFFIX = " (magyarul)";
+
+    private static final Locale HUN_LOCALE = Locale.forLanguageTag("hu");
+
+    /**
+     * False for null, blank and "(magyarul)" placeholder values.
+     */
+    public static boolean isRealHunTranslation(String value) {
+        return value != null && !value.isBlank() && !value.endsWith(HUN_PLACEHOLDER_SUFFIX);
+    }
+
+    /**
+     * The Hungarian text in the given property of a CEDAR template object, or null if it is missing, blank, a
+     * placeholder or the same as the English text. TsvToCedarTemplate used to write the English text as
+     * hunLabel/hunDescription when the hu bundle had no translation, so such values are not translations.
+     */
+    public static String getHunText(JsonObject obj, String property) {
+        String text = getStringProperty(obj, property);
+        if (!isRealHunTranslation(text)) {
+            return null;
+        }
+        String englishText = switch (property) {
+            case "hunLabel" -> Optional.ofNullable(getStringProperty(obj, "skos:prefLabel"))
+                    .orElse(getStringProperty(obj, "schema:name"));
+            case "hunDescription" -> getStringProperty(obj, "schema:description");
+            case "hunName" -> getStringProperty(obj, "schema:name");
+            default -> null;
+        };
+        return text.equals(englishText) ? null : text;
+    }
+
+    private static String getStringProperty(JsonObject obj, String property) {
+        JsonElement value = obj.get(property);
+        return value == null || !value.isJsonPrimitive() ? null : value.getAsString();
+    }
+
+    /**
+     * Looks up key in the Hungarian bundle of the metadata block (the language pack). Returns null if the
+     * hu bundle does not define the key itself: values inherited from the English base bundle and
+     * "(magyarul)" placeholders don't count as translations.
+     */
+    public static String getHunTranslationFromBundle(String metadataBlockName, String key) {
+        if (metadataBlockName == null || metadataBlockName.isBlank() || key == null) {
+            return null;
+        }
+        try {
+            String value = getOwnBundleValue(BundleUtil.getResourceBundle(metadataBlockName, HUN_LOCALE), key);
+            return isRealHunTranslation(value) ? value : null;
+        } catch (MissingResourceException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * The value of key defined in this bundle itself, without falling back to its parent bundles.
+     * Returns null if the bundle is not for the hu language (e.g. there is no hu file and Java fell back to another locale).
+     */
+    private static String getOwnBundleValue(ResourceBundle bundle, String key) {
+        if (!(bundle instanceof PropertyResourceBundle propertyBundle)
+                || !HUN_LOCALE.getLanguage().equals(bundle.getLocale().getLanguage())) {
+            return null;
+        }
+        Object value = propertyBundle.handleGetObject(key);
+        return value instanceof String text ? text : null;
+    }
+
+    /**
+     * Adds {@code hunName}/{@code hunLabel}/{@code hunDescription} from the language pack wherever the template
+     * has none (or only a placeholder). Existing Hungarian texts in the template are kept.
+     *
+     * @return the template JSON with the translations added
+     */
+    public static String addMissingHunTranslations(String templateJson, String metadataBlockName) {
+        return fillMissingHunTranslations(templateJson, metadataBlockName).json();
+    }
+
+    /**
+     * The resource JSON with the missing Hungarian texts added, and how many were added.
+     */
+    public record HunFillResult(String json, int added) {}
+
+    /**
+     * Like {@link #addMissingHunTranslations(String, String)}, and also works for a standalone template element:
+     * its top-level object gets {@code hunLabel}/{@code hunDescription} of its dataset field type, not the
+     * {@code hunName}/{@code hunDescription} of the metadata block.
+     */
+    public static HunFillResult fillMissingHunTranslations(String resourceJson, String metadataBlockName) {
+        JsonObject resource = new Gson().fromJson(resourceJson, JsonObject.class);
+        int added = 0;
+        String type = getStringProperty(resource, "@type");
+        if (type != null && type.endsWith("TemplateElement")) {
+            added += fillFieldHunTexts(resource, metadataBlockName);
+        } else {
+            added += fillHunText(resource, "hunName", metadataBlockName, "metadatablock.displayName") ? 1 : 0;
+            added += fillHunText(resource, "hunDescription", metadataBlockName, "metadatablock.description") ? 1 : 0;
+        }
+        added += addMissingHunTranslationsToProperties(resource, metadataBlockName);
+        // serializeNulls: CEDAR requires keys like pav:createdOn on embedded fields even when they are null,
+        // and Gson drops null members by default, so CEDAR would reject the template
+        Gson gson = new GsonBuilder().setPrettyPrinting().serializeNulls().disableHtmlEscaping().create();
+        return new HunFillResult(gson.toJson(resource), added);
+    }
+
+    private static int fillFieldHunTexts(JsonObject prop, String metadataBlockName) {
+        JsonElement schemaName = prop.get("schema:name");
+        if (schemaName == null || !schemaName.isJsonPrimitive()) {
+            return 0;
+        }
+        String dftName = schemaName.getAsString().replace(":", ".");
+        int added = fillHunText(prop, "hunLabel", metadataBlockName, "datasetfieldtype." + dftName + ".title") ? 1 : 0;
+        added += fillHunText(prop, "hunDescription", metadataBlockName, "datasetfieldtype." + dftName + ".description") ? 1 : 0;
+        return added;
+    }
+
+    private static int addMissingHunTranslationsToProperties(JsonObject container, String metadataBlockName) {
+        JsonObject properties = container.getAsJsonObject("properties");
+        JsonElement order = getJsonElement(container, "_ui.order");
+        if (properties == null || order == null || !order.isJsonArray()) {
+            return 0;
+        }
+        int added = 0;
+        for (JsonElement propNameElement : order.getAsJsonArray()) {
+            JsonElement propElement = properties.get(propNameElement.getAsString());
+            if (propElement == null || !propElement.isJsonObject()) {
+                continue;
+            }
+            JsonObject prop = propElement.getAsJsonObject();
+            if (prop.has("items") && prop.get("items").isJsonObject()) {
+                prop = prop.getAsJsonObject("items");
+            }
+            JsonElement schemaName = prop.get("schema:name");
+            if (schemaName == null || !schemaName.isJsonPrimitive()) {
+                continue;
+            }
+            added += fillFieldHunTexts(prop, metadataBlockName);
+            if (prop.has("properties")) {
+                added += addMissingHunTranslationsToProperties(prop, metadataBlockName);
+            }
+        }
+        return added;
+    }
+
+    /**
+     * @return true if a translation was added
+     */
+    private static boolean fillHunText(JsonObject obj, String property, String metadataBlockName, String bundleKey) {
+        if (getHunText(obj, property) != null) {
+            return false;
+        }
+        String translation = getHunTranslationFromBundle(metadataBlockName, bundleKey);
+        if (translation == null || translation.equals(getStringProperty(obj, property))) {
+            return false;
+        }
+        obj.addProperty(property, translation);
+        return true;
     }
 
     protected MetadataBlock findMetadataBlock(Long id)  {
@@ -2257,7 +2416,11 @@ public class ArpServiceBean implements java.io.Serializable {
             // At this point we must have schema:identifier
             String metadataBlockName = new ObjectMapper().readTree(templateJson).get("schema:identifier").textValue();
 
-            mdbTsv = convertTemplateToDvMdb(templateJson, overridePropNames);
+            // Templates from CEDAR may lack Hungarian texts. Fill them from the language pack, so the stored
+            // template (cedarDefinition) and the generated hu bundle get the real translations, not placeholders.
+            templateJson = addMissingHunTranslations(templateJson, metadataBlockName);
+
+            mdbTsv =convertTemplateToDvMdb(templateJson, overridePropNames);
             lines = List.of(mdbTsv.split("\n"));
             if (!skipUpload) {
                 // Load dataset fields
@@ -2306,12 +2469,16 @@ public class ArpServiceBean implements java.io.Serializable {
 
         ResourceBundle resourceBundle = BundleUtil.getResourceBundle(metadataBlockName, Locale.forLanguageTag(locale));
 
-        // Load with current translations
+        // Load with current translations. For hu only keep the keys the hu file itself defines: getKeys() also
+        // returns the keys of the English base bundle, and copying those would save English texts as translations.
         Map<String, String> translations = new TreeMap<>();
         Enumeration<String> keys = resourceBundle.getKeys();
         while (keys.hasMoreElements()) {
             String key = keys.nextElement();
-            translations.put(key, resourceBundle.getString(key));
+            String value = "hu".equals(locale) ? getOwnBundleValue(resourceBundle, key) : resourceBundle.getString(key);
+            if (value != null) {
+                translations.put(key, value);
+            }
         }
         
         return translations;

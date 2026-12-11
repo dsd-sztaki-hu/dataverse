@@ -636,6 +636,46 @@ public class ArpApi extends AbstractApiBean {
     }
 
     /**
+     * Adds the Hungarian texts of the language pack to a CEDAR template or template element wherever it has none
+     * (hunName, hunLabel, hunDescription). Used by the "ARP Upgrade to Dataverse versions" workflow of the CEDAR
+     * template editor, so the templates on CEDAR get the translations too.
+     *
+     * Requires no authentication, like convertTsvToCedarTemplate.
+     *
+     * @param mdbName the metadata block whose language pack is used, defaults to the schema:identifier of the body
+     * @return {"resource": the resource with the translations, "added": the number of texts added}
+     */
+    @POST
+    @Path("/addHunTranslations")
+    @Consumes("application/json")
+    @Produces("application/json")
+    public Response addHunTranslations(@QueryParam("mdbName") String mdbName, String resourceJson)
+    {
+        try {
+            JsonObject resource = JsonParser.parseString(resourceJson).getAsJsonObject();
+            String blockName = mdbName;
+            if ((blockName == null || blockName.isBlank()) && resource.has("schema:identifier")
+                    && resource.get("schema:identifier").isJsonPrimitive()) {
+                blockName = resource.get("schema:identifier").getAsString();
+            }
+            if (blockName == null || blockName.isBlank()) {
+                return error(BAD_REQUEST, "mdbName is required when the resource has no schema:identifier");
+            }
+            ArpServiceBean.HunFillResult result = ArpServiceBean.fillMissingHunTranslations(resourceJson, blockName);
+            JsonObject response = new JsonObject();
+            response.add("resource", JsonParser.parseString(result.json()));
+            response.addProperty("added", result.added());
+            // Keep null members: CEDAR requires e.g. pav:createdOn on embedded fields even when it is null
+            return Response.ok(new GsonBuilder().serializeNulls().disableHtmlEscaping().create().toJson(response)).build();
+        } catch (JsonParseException | IllegalStateException e) {
+            return error(BAD_REQUEST, "Invalid resource JSON: " + e.getMessage());
+        } catch (Exception e) {
+            logger.log(Level.SEVERE, "Adding Hungarian translations failed", e);
+            return Response.serverError().entity(e.getMessage()).build();
+        }
+    }
+
+    /**
      * Exports a MetadataBlock given as TSV to CEDAR.
      *
      * cedarData
