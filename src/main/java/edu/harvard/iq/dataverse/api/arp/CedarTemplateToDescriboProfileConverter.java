@@ -18,6 +18,9 @@ public class CedarTemplateToDescriboProfileConverter {
 
     private String language;
     private ArpServiceBean arpService;
+    // Name of the metadata block (schema:identifier of the template). Used to look up missing Hungarian texts in the
+    // language pack.
+    private String metadataBlockName;
 
 
     Map<String, List<String>> cedarDescriboFieldTypes;
@@ -78,6 +81,10 @@ public class CedarTemplateToDescriboProfileConverter {
         Gson gson = new GsonBuilder().setPrettyPrinting().create();
         JsonObject describoProfile = gson.fromJson(describoProfileTemplate, JsonObject.class);
         JsonObject cedarTemplateJson = gson.fromJson(cedarTemplate, JsonObject.class);
+        metadataBlockName = Optional.ofNullable(cedarTemplateJson.get("schema:identifier"))
+                .filter(JsonElement::isJsonPrimitive)
+                .map(JsonElement::getAsString)
+                .orElse(null);
 
         processProfileMetadata(cedarTemplateJson, describoProfile);
         ProcessedDescriboProfileValues profValues = processTemplate(cedarTemplateJson, new ProcessedDescriboProfileValues(new ArrayList<>()), "Dataset");
@@ -319,25 +326,14 @@ public class CedarTemplateToDescriboProfileConverter {
     private void processProfileMetadata(JsonObject cedarTemplate, JsonObject describoProfile) {
         String name = cedarTemplate.get("schema:name").getAsString();
         if (language.equals("hu")) {
-            name = cedarTemplate.has("hunName")
-                    ? cedarTemplate.get("hunName").getAsString()
-                    : name;
+            name = Optional.ofNullable(getHunText(cedarTemplate, "hunName", "metadatablock.displayName")).orElse(name);
         }
         describoProfile.getAsJsonObject("metadata").addProperty("name", name);
         // TODO: MDB-s have no description. We have the actual cedar template in metadatablockarp, so we could use it.
 
-        if (language.equals("hu")) {
-            name = cedarTemplate.has("hunName")
-                    ? cedarTemplate.get("hunName").getAsString()
-                    : name;
-        }
-
         String desc =  cedarTemplate.get("schema:description").getAsString();
         if (language.equals("hu")) {
-            desc = cedarTemplate.has("hunDescription")
-                    ? cedarTemplate.get("hunDescription").getAsString()
-                    : desc;
-
+            desc = Optional.ofNullable(getHunText(cedarTemplate, "hunDescription", "metadatablock.description")).orElse(desc);
         }
         describoProfile.getAsJsonObject("metadata").addProperty("description", desc);
         
@@ -374,15 +370,10 @@ public class CedarTemplateToDescriboProfileConverter {
         if (prefLabel != null && !prefLabel.getAsString().isEmpty()) {
             engLabel = prefLabel.getAsString();
         }
-        // If we have an hunLabel, use that for hunLabel, otherwise fall back to engLabel
+        // Hungarian label: hunLabel from the template, then the language pack, then the English label with a placeholder
         if (language.equals("hu")) {
-            var hunLabel = obj.get("hunLabel");
-            if (hunLabel == null || hunLabel.getAsString().isEmpty()) {
-                label = engLabel +" (magyarul)";
-            }
-            else {
-                label = hunLabel.getAsString();
-            }
+            String hunLabel = getHunText(obj, "hunLabel", "datasetfieldtype." + fieldKey(obj) + ".title");
+            label = hunLabel != null ? hunLabel : engLabel + ArpServiceBean.HUN_PLACEHOLDER_SUFFIX;
         }
         else {
             label = engLabel;
@@ -393,12 +384,26 @@ public class CedarTemplateToDescriboProfileConverter {
     public String getLocalizedHelp(JsonObject obj) {
         String help = "";
         if (language.equals("hu")) {
-            help = Optional.ofNullable(obj.get("hunDescription")).map(JsonElement::getAsString).orElse(null);
+            help = getHunText(obj, "hunDescription", "datasetfieldtype." + fieldKey(obj) + ".description");
         }
         else {
             help = Optional.ofNullable(obj.get("schema:description")).map(JsonElement::getAsString).orElse(null);
         }
         return help;
+    }
+
+    /**
+     * The Hungarian text in the template's property, or, if it is missing or only a placeholder, the translation of
+     * bundleKey in the language pack. Null if neither has one.
+     */
+    private String getHunText(JsonObject obj, String property, String bundleKey) {
+        String text = ArpServiceBean.getHunText(obj, property);
+        return text != null ? text : ArpServiceBean.getHunTranslationFromBundle(metadataBlockName, bundleKey);
+    }
+
+    // Bundle keys use the Dataverse field name, where CEDAR has ':' instead of '.'
+    private static String fieldKey(JsonObject obj) {
+        return obj.get("schema:name").getAsString().replace(":", ".");
     }
 
 
