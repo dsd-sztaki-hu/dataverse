@@ -28,6 +28,10 @@ FROM $BASE_IMAGE
 # setup in META-INF/microprofile-config.properties.
 # See also https://download.eclipse.org/microprofile/microprofile-config-3.0/microprofile-config-spec-3.0.html#configprofile
 ENV MP_CONFIG_PROFILE=ct
+# Hunverse: the CEDAR folder import is one long HTTP request that writes every template.
+# The base image reads http-listener-1's request timeout from dataverse.http.timeout
+# (default 900s) when the listener starts, so no post-boot "set" is needed. Override in compose if required.
+ENV DATAVERSE_HTTP_TIMEOUT=3600
 
 # Workaround to configure upload directories by default to useful place until we can have variable lookups in
 # defaults for glassfish-web.xml and other places.
