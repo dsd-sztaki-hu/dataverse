@@ -176,7 +176,9 @@ public class RoCrateExportManager {
     }
 
     private DatasetVersion findDeepVersion(DatasetVersion version) {
-        return datasetVersionService.findDeep(version.getId());
+        // findDeep was removed; files are batch-fetched when first used.
+        DatasetVersion loaded = datasetVersionService.find(version.getId());
+        return loaded != null ? loaded : version;
     }
 
     public void doCreateOrUpdateRoCrate(DatasetVersion version, Map<String, String> importMapping) throws Exception {
@@ -719,7 +721,7 @@ public class RoCrateExportManager {
                 t.extra("fileCount", fileMetadatas.size());
             }
             ObjectMapper mapper = new ObjectMapper();
-        List<FileMetadata> datasetFiles = fileMetadatas.stream().map(FileMetadata::createCopy).collect(Collectors.toList());
+        List<FileMetadata> datasetFiles = new ArrayList<>(fileMetadatas);
         List<ObjectNode> roCrateFileEntities = Stream.concat(
                 roCrate.getAllContextualEntities().stream().map(AbstractEntity::getProperties).filter(ce -> roCrateServiceBean.getTypeAsString(ce).equals("File")),
                 roCrate.getAllDataEntities().stream().map(AbstractEntity::getProperties).filter(de -> roCrateServiceBean.getTypeAsString(de).equals("File"))

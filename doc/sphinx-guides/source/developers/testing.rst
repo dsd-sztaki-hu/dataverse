@@ -295,6 +295,10 @@ Once installed, you may run commands with ``mvn [options] [<goal(s)>] [<phase(s)
 
   ``mvn test -Dtest=FileMetadataIT -Ddataverse.test.baseurl='http://localhost:8080'``
 
++ Solr only makes new documents visible after its next soft commit, so the tests wait ``solr.autoSoftCommit.maxTime`` (1000 ms by default) after indexing. The Docker dev stack sets it to 100 ms; tell the tests to match it and they run faster:
+
+  ``mvn test -Dtest=SearchIT -Ddataverse.test.solr.softcommit.millis=100``
+
 If you are adding a new test class, be sure to add it to :download:`tests/integration-tests.txt <../../../../tests/integration-tests.txt>` so that our automated testing knows about it.
 
 
@@ -344,7 +348,7 @@ Notes:
 Measuring Coverage of API Tests
 -------------------------------
 
-Measuring the code coverage of API tests with Jacoco requires several steps. In order to make these steps clear we'll use "/usr/local/payara6" as the Payara directory and "dataverse" as the Payara Unix user.
+Measuring the code coverage of API tests with Jacoco requires several steps. In order to make these steps clear we'll use "/usr/local/payara7" as the Payara directory and "dataverse" as the Payara Unix user.
 
 Please note that this was tested under Glassfish 4 but it is hoped that the same steps will work with Payara.
 
@@ -365,9 +369,9 @@ Note that we are running the following commands as the user "dataverse". In shor
   cd local/jacoco-0.8.1
   wget https://github.com/jacoco/jacoco/releases/download/v0.8.1/jacoco-0.8.1.zip
   unzip jacoco-0.8.1.zip
-  /usr/local/payara6/bin/asadmin stop-domain
-  cp /home/dataverse/local/jacoco-0.8.1/lib/jacocoagent.jar /usr/local/payara6/glassfish/lib
-  /usr/local/payara6/bin/asadmin start-domain
+  /usr/local/payara7/bin/asadmin stop-domain
+  cp /home/dataverse/local/jacoco-0.8.1/lib/jacocoagent.jar /usr/local/payara7/glassfish/lib
+  /usr/local/payara7/bin/asadmin start-domain
 
 Add jacococli.jar to the WAR File
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -390,21 +394,21 @@ Run this as the "dataverse" user.
 
 .. code-block:: bash
 
-  /usr/local/payara6/bin/asadmin deploy dataverse-jacoco.war
+  /usr/local/payara7/bin/asadmin deploy dataverse-jacoco.war
 
-Note that after deployment the file "/usr/local/payara6/glassfish/domains/domain1/config/jacoco.exec" exists and is empty.
+Note that after deployment the file "/usr/local/payara7/glassfish/domains/domain1/config/jacoco.exec" exists and is empty.
 
 Run API Tests to Determine Code Coverage
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Note that if you are looking for how to run API tests generally, you should refer to :ref:`integration-tests`.
 
-Note that "/usr/local/payara6/glassfish/domains/domain1/config/jacoco.exec" will become non-empty after you stop and start Payara. You must stop and start Payara before every run of the integration test suite.
+Note that "/usr/local/payara7/glassfish/domains/domain1/config/jacoco.exec" will become non-empty after you stop and start Payara. You must stop and start Payara before every run of the integration test suite.
 
 .. code-block:: bash
 
-  /usr/local/payara6/bin/asadmin stop-domain
-  /usr/local/payara6/bin/asadmin start-domain
+  /usr/local/payara7/bin/asadmin stop-domain
+  /usr/local/payara7/bin/asadmin start-domain
   git clone https://github.com/IQSS/dataverse.git
   cd dataverse
   TESTS=$(<tests/integration-tests.txt)
@@ -420,7 +424,7 @@ Run these commands as the "dataverse" user. The ``cd dataverse`` means that you 
 .. code-block:: bash
 
   cd dataverse
-  java -jar /home/dataverse/local/jacoco-0.8.1/lib/jacococli.jar report --classfiles target/classes --sourcefiles src/main/java --html target/coverage-it/ /usr/local/payara6/glassfish/domains/domain1/config/jacoco.exec
+  java -jar /home/dataverse/local/jacoco-0.8.1/lib/jacococli.jar report --classfiles target/classes --sourcefiles src/main/java --html target/coverage-it/ /usr/local/payara7/glassfish/domains/domain1/config/jacoco.exec
 
 Read Code Coverage Report
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -429,8 +433,6 @@ target/coverage-it/index.html is the place to start reading the code coverage re
 
 Load/Performance Testing
 ------------------------
-
-See also :doc:`/qa/performance-tests` in the QA Guide.
 
 .. _locust:
 
@@ -496,6 +498,19 @@ Developers who contribute front-end UI code are responsible for understanding th
 
 There are browser developer tools such as the `Wave toolbar <https://wave.webaim.org/extension/>`__ by WebAIM (available for Chrome, Firefox) and the `Siteimprove Accessibility Checker <https://siteimprove.com/en-us/core-platform/integrations/browser-extensions/>`__  (available for Chrome, Firefox) that will generate reports for a single page. It is required that developers utilize these tools to catch any accessibility issues with pages or features that are being added to the application UI.
 
+Browser-Based Testing
+---------------------
+
+Browser-Based Testing of JSF
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The JSF frontend is being tested with Playwright via a GitHub Action that runs a test suite from https://github.com/gdcc/dataverse-jsf-tests (see https://github.com/IQSS/dataverse/pull/12526).
+
+Browser-Based Testing of the SPA
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+https://github.com/IQSS/dataverse-frontend uses Cypress.
+
 Future Work
 -----------
 
@@ -517,11 +532,6 @@ Future Work on Integration Tests
 - Generate code coverage reports for **integration** tests: https://github.com/pkainulainen/maven-examples/issues/3 and https://www.petrikainulainen.net/programming/maven/creating-code-coverage-reports-for-unit-and-integration-tests-with-the-jacoco-maven-plugin/
 - Consistent logging of API Tests. Show test name at the beginning and end and status codes returned.
 - expected passing and known/expected failing integration tests: https://github.com/IQSS/dataverse/issues/4438
-
-Browser-Based Testing
-~~~~~~~~~~~~~~~~~~~~~
-
-- Revisit Selenium/Open Sauce: https://github.com/IQSS/dataverse/commit/8a26404 and https://saucelabs.com/u/esodvn and https://saucelabs.com/u/wdjs and http://sauceio.com/index.php/2013/05/a-browser-matrix-widget-for-the-open-source-community/
 
 Installation Testing
 ~~~~~~~~~~~~~~~~~~~~

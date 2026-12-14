@@ -52,6 +52,19 @@ public class PreviewGenerator {
      * Generates the HTML preview from in-memory metadata JSON so the file is not re-read from disk.
      */
     public static void generatePreview(String location, String roCrateMetadataJson) throws Exception {
+        String html = generatePreviewHtml(roCrateMetadataJson, location);
+        Files.writeString(Paths.get(location, "ro-crate-preview.html"), html, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Generates the HTML preview from metadata JSON and returns it without writing anything to disk
+     * (e.g. for an anonymized download).
+     */
+    public static String generatePreviewHtml(String roCrateMetadataJson) throws Exception {
+        return generatePreviewHtml(roCrateMetadataJson, null);
+    }
+
+    private static String generatePreviewHtml(String roCrateMetadataJson, String location) throws Exception {
         try (var t = RoCrateOpLog.startIo("preview.http").extra("location", location)) {
             try {
                 String previewGeneratorAddress = ArpConfig.instance.get("arp.rocrate.previewgenerator.address");
@@ -64,7 +77,7 @@ public class PreviewGenerator {
                 if (resp.statusCode() != 200) {
                     throw new Exception("Failed to generate HTML preview for the roCrate with path: " + location + "\n" + resp.body());
                 }
-                Files.writeString(Paths.get(location, "ro-crate-preview.html"), resp.body(), StandardCharsets.UTF_8);
+                return resp.body();
             } catch (Exception e) {
                 t.fail(e);
                 throw e;

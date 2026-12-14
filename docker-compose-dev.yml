@@ -22,12 +22,13 @@ services:
       DATAVERSE_MAIL_SYSTEM_EMAIL: "dataverse@localhost"
       DATAVERSE_MAIL_MTA_HOST: "smtp"
       DATAVERSE_AUTH_OIDC_ENABLED: "1"
+      DATAVERSE_AUTH_OIDC_HIDDEN_JSF: "1"
       DATAVERSE_AUTH_OIDC_CLIENT_ID: test
       DATAVERSE_AUTH_OIDC_CLIENT_SECRET: 94XHrfNRwXsjqTqApRrwWmhDLDHpIYV8
       DATAVERSE_AUTH_OIDC_AUTH_SERVER_URL: http://keycloak.mydomain.com:8090/realms/test
       DATAVERSE_SPI_EXPORTERS_DIRECTORY: "/dv/exporters"
       DATAVERSE_CORS_ORIGIN: "*"
-      DATAVERSE_CORS_HEADERS_ALLOW: "Accept,Content-Type,X-Dataverse-key,Authorization,cedar-client-session-id,cedar-debug"
+      DATAVERSE_CORS_HEADERS_ALLOW: "Accept,Content-Type,X-Dataverse-key,Range,Authorization,cedar-client-session-id,cedar-debug"
       # These two oai settings are here to get HarvestingServerIT to pass
       dataverse_oai_server_maxidentifiers: "2"
       dataverse_oai_server_maxrecords: "2"
@@ -46,22 +47,26 @@ services:
         -Ddataverse.files.localstack1.download-redirect=true
         -Ddataverse.files.localstack1.access-key=default
         -Ddataverse.files.localstack1.secret-key=default
-        -Ddataverse.files.minio1.type=s3
-        -Ddataverse.files.minio1.label=MinIO
-        -Ddataverse.files.minio1.custom-endpoint-url=http://minio:9000
-        -Ddataverse.files.minio1.custom-endpoint-region=us-east-1
-        -Ddataverse.files.minio1.bucket-name=mybucket
-        -Ddataverse.files.minio1.path-style-access=true
-        -Ddataverse.files.minio1.upload-redirect=false
-        -Ddataverse.files.minio1.download-redirect=false
-        -Ddataverse.files.minio1.access-key=4cc355_k3y
-        -Ddataverse.files.minio1.secret-key=s3cr3t_4cc355_k3y
+        -Ddataverse.files.localstack_noredirect.type=s3
+        -Ddataverse.files.localstack_noredirect.label=LocalStackNoRedirect
+        -Ddataverse.files.localstack_noredirect.custom-endpoint-url=http://localstack:4566
+        -Ddataverse.files.localstack_noredirect.custom-endpoint-region=us-east-2
+        -Ddataverse.files.localstack_noredirect.bucket-name=mybucket-noredirect
+        -Ddataverse.files.localstack_noredirect.path-style-access=true
+        -Ddataverse.files.localstack_noredirect.upload-redirect=false
+        -Ddataverse.files.localstack_noredirect.download-redirect=false
+        -Ddataverse.files.localstack_noredirect.access-key=default
+        -Ddataverse.files.localstack_noredirect.secret-key=default
         -Ddataverse.pid.providers=fake
         -Ddataverse.pid.default-provider=fake
         -Ddataverse.pid.fake.type=FAKE
         -Ddataverse.pid.fake.label=FakeDOIProvider
         -Ddataverse.pid.fake.authority=10.5072
         -Ddataverse.pid.fake.shoulder=FK2/
+        -Ddataverse.cors.origin=*
+        -Ddataverse.cors.methods=GET,POST,PUT,DELETE,OPTIONS
+        -Ddataverse.cors.headers.allow=Accept,Content-Type,X-Dataverse-key,Range,Authorization,cedar-client-session-id,cedar-debug
+        -Ddataverse.cors.headers.expose=content-encoding,content-range,accept-ranges
         -Ddataverse.files.sztaki.type=s3
         -Ddataverse.files.sztaki.label=SZTAKI
         -Ddataverse.files.sztaki.custom-endpoint-url=http://minio:9000
@@ -84,6 +89,8 @@ services:
         -Ddataverse.files.wigner.access-key=4cc355_k3y
         -Ddataverse.files.wigner.secret-key=s3cr3t_4cc355_k3y
         -Ddataverse.files.wigner.directory=/dv/store/wigner
+        # -Ddataverse.files.guestbook-at-request=true
+        # -Ddataverse.lang.directory=/dv/lang
     ports:
       - "8080:8080" # HTTP (Dataverse Application)
       # - "4949:4848" # HTTPS (Payara Admin Console)
@@ -111,7 +118,7 @@ services:
     tmpfs:
       - /dumps:mode=770,size=2052M,uid=1000,gid=1000
       - /tmp:mode=770,size=2052M,uid=1000,gid=1000
-    mem_limit: 2147483648 # 2 GiB
+    mem_limit: 2684354560 # 2.5 GiB
     mem_reservation: 1024m
     privileged: false
     # ARP specific
@@ -249,6 +256,26 @@ services:
       - ./docker-dev-volumes/solr/data:/var/solr
       - ./docker-dev-volumes/solr/conf:/solr-template
 
+  # This is optional. Uncomment to try and experiment with schema sidecar.
+  # dev_solr_schema_sidecar:
+  #   container_name: "dev_solr_schema_sidecar"
+  #   hostname: "solr-schema"
+  #   image: gdcc/configbaker:unstable
+  #   depends_on:
+  #     - dev_dv_initializer
+  #     - dev_solr
+  #   restart: on-failure
+  #   networks:
+  #     - dataverse
+  #   # Note: no quotes here - they will become part of the arguments passed to the script!
+  #   command: >-
+  #     solr-driver.sh --mode watch --startup-check wait
+  #     --dataverse-url http://dataverse:8080
+  #     --solr-url http://solr:8983
+  #     --core collection1
+  #   volumes:
+  #     - ./docker-dev-volumes/solr/data:/var/solr
+
   dev_solr:
     container_name: "dev_solr"
     hostname: "solr"
@@ -258,6 +285,8 @@ services:
     restart: on-failure
     ports:
       - "8983:8983"
+    environment:
+      - SOLR_OPTS=-Dsolr.jetty.request.header.size=102400 -Dsolr.autoSoftCommit.maxTime=100
     networks:
       - dataverse
     command:
@@ -288,7 +317,7 @@ services:
 
   dev_keycloak:
     container_name: "dev_keycloak"
-    image: 'quay.io/keycloak/keycloak:26.3.2'
+    image: 'quay.io/keycloak/keycloak:26.7.2'
     hostname: keycloak
     environment:
       - KEYCLOAK_ADMIN=kcadmin
@@ -341,41 +370,6 @@ services:
     tmpfs:
       - /localstack:mode=770,size=128M,uid=1000,gid=1000
 
-  dev_minio:
-    container_name: "dev_minio"
-    hostname: "minio"
-    image: minio/minio
-    restart: on-failure
-    ports:
-      - "19000:9000" # ARP override
-      - "19001:9001" # ARP override
-    networks:
-      - dataverse
-    volumes:
-      - ./docker-dev-volumes/minio_storage:/data
-    environment:
-      MINIO_ROOT_USER: 4cc355_k3y
-      MINIO_ROOT_PASSWORD: s3cr3t_4cc355_k3y
-    command: server /data
-
-  createbuckets:
-    image: minio/mc
-    depends_on:
-      - dev_minio
-    entrypoint: >
-      /bin/sh -c "
-      /usr/bin/mc config host add myminio http://minio:9000 4cc355_k3y s3cr3t_4cc355_k3y;
-      /usr/bin/mc mb myminio/sztakibucket;
-      /usr/bin/mc policy set readwrite myminio/sztakibucket;
-      /usr/bin/mc mb myminio/wignerbucket;
-      /usr/bin/mc policy set readwrite myminio/wignerbucket;
-      exit 0;
-      "
-    networks:
-      - dataverse
-    volumes:
-      - ./docker-dev-volumes/minio:/data
-  
   #  s3fs-sztaki:
   #    image: efrecon/s3fs:1.80
   #    devices:

@@ -25,6 +25,7 @@ import edu.harvard.iq.dataverse.privateurl.PrivateUrlServiceBean;
 import edu.harvard.iq.dataverse.search.SearchFields;
 import edu.harvard.iq.dataverse.util.BundleUtil;
 import edu.harvard.iq.dataverse.util.FileUtil;
+import edu.harvard.iq.dataverse.util.SystemConfig;
 import jakarta.ejb.TransactionAttribute;
 import jakarta.ejb.TransactionAttributeType;
 import org.apache.commons.lang3.StringUtils;
@@ -34,7 +35,7 @@ import org.apache.commons.lang3.tuple.Pair;
 import jakarta.ejb.EJB;
 import jakarta.ejb.Stateless;
 import jakarta.inject.Named;
-import jakarta.json.Json;
+import edu.harvard.iq.dataverse.util.json.JsonUtil;
 import jakarta.json.JsonArrayBuilder;
 import jakarta.json.JsonObjectBuilder;
 import javax.net.ssl.SSLContext;
@@ -42,6 +43,7 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 import java.io.IOException;
 import java.io.InputStream;
+import jakarta.persistence.Cache;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.io.*;
@@ -111,6 +113,9 @@ public class ArpServiceBean implements java.io.Serializable {
 
     @EJB
     protected ArpConfig arpConfig;
+
+    @EJB
+    SystemConfig systemConfig;
 
     @EJB
     AuthenticationServiceBean authService;
@@ -361,7 +366,11 @@ public class ArpServiceBean implements java.io.Serializable {
 
     /**
      * Lists a hosted CEDAR folder, walks its direct child folders, and imports
-     * templates from those children as metadata blocks (published or not).
+     * the template version whose {@code pav:version} matches this Dataverse
+     * installation. Starts at the latest resource in the public folder and follows
+     * {@code pav:derivedFrom} until that version is found. ARP workflows always
+     * set that link on the new resource. Trailing {@code .0} parts are ignored,
+     * so CEDAR {@code 6.10.0} matches an installation that reports {@code 6.10}.
      * Templates that sit directly in the parent folder are ignored.
      * Per-template failures are recorded in the result; parent listing errors throw.
      */
@@ -388,14 +397,21 @@ public class ArpServiceBean implements java.io.Serializable {
         }
         assertFolderMatchesCedarDomain(folderId, cedarDomain);
 
+        String installationVersion = systemConfig == null ? null : systemConfig.getVersion();
+        if (installationVersion == null || installationVersion.isBlank()) {
+            throw new IllegalArgumentException("Dataverse version is not set");
+        }
+        final String resolvedCedarDomain = cedarDomain;
+        final String resolvedApiKey = apiKey;
+
         HttpClient client = getUnsafeHttpClient();
         ObjectMapper mapper = new ObjectMapper();
-        JsonArrayBuilder templatesJson = Json.createArrayBuilder();
+        JsonArrayBuilder templatesJson = JsonUtil.createArrayBuilder();
         int imported = 0;
         int failed = 0;
         int childFolderCount = 0;
 
-        logger.info("Listing child folders of CEDAR folder " + folderId);
+        logger.info("Listing child folders of CEDAR folder " + folderId + " for Dataverse " + installationVersion);
         List<JsonNode> parentContents = listCedarFolderContents(client, folderId, cedarDomain, apiKey);
 
         for (JsonNode resource : parentContents) {
@@ -413,7 +429,7 @@ public class ArpServiceBean implements java.io.Serializable {
             } catch (Exception e) {
                 logger.log(Level.SEVERE, "Failed to list child folder " + childFolderId, e);
                 failed++;
-                templatesJson.add(Json.createObjectBuilder()
+                templatesJson.add(JsonUtil.createObjectBuilder()
                         .add("folderId", childFolderId)
                         .add("folderName", childFolderName)
                         .add("status", "failed")
@@ -427,24 +443,38 @@ public class ArpServiceBean implements java.io.Serializable {
                 }
                 String templateId = nodeText(childResource, "@id");
                 String templateName = nodeText(childResource, "schema:name");
-                logger.info("Importing CEDAR template " + templateId + " (" + templateName + ") into dataverse " + dvIdtf);
+                logger.info("Selecting CEDAR template " + templateId + " (" + templateName + ") for Dataverse " + installationVersion);
                 try {
-                    String templateJson = fetchCedarTemplate(client, templateId, cedarDomain, apiKey);
-                    String metadataBlockName = importCedarTemplateIntoDataverse(dvIdtf, templateJson);
+                    String latestJson = fetchCedarTemplate(client, templateId, resolvedCedarDomain, resolvedApiKey);
+                    CedarTemplateVersionSelector.Selection selection = CedarTemplateVersionSelector.select(
+                            latestJson,
+                            installationVersion,
+                            previousId -> fetchCedarTemplate(client, previousId, resolvedCedarDomain, resolvedApiKey));
+                    logger.info("Importing CEDAR template " + selection.selectedId() + " pav:version " + selection.version()
+                            + " (" + templateName + ") into dataverse " + dvIdtf);
+                    List<ControlledVocabularyPruner.Result> prunedVocabularies = new ArrayList<>();
+                    String metadataBlockName = importCedarTemplateIntoDataverse(dvIdtf, selection.templateJson(), prunedVocabularies);
                     imported++;
-                    JsonObjectBuilder entry = Json.createObjectBuilder()
+                    JsonObjectBuilder entry = JsonUtil.createObjectBuilder()
                             .add("id", templateId)
+                            .add("selectedId", selection.selectedId())
+                            .add("pav:version", selection.version())
                             .add("name", templateName)
                             .add("folderId", childFolderId)
                             .add("status", "imported");
                     if (metadataBlockName != null) {
                         entry.add("metadataBlock", metadataBlockName);
                     }
+                    JsonArrayBuilder vocabulariesJson = JsonUtil.createArrayBuilder();
+                    prunedVocabularies.stream()
+                            .filter(ControlledVocabularyPruner.Result::changedAnything)
+                            .forEach(result -> vocabulariesJson.add(result.toJson()));
+                    entry.add("controlledVocabulary", vocabulariesJson);
                     templatesJson.add(entry);
                 } catch (Exception e) {
                     logger.log(Level.SEVERE, "Failed to import CEDAR template " + templateId, e);
                     failed++;
-                    templatesJson.add(Json.createObjectBuilder()
+                    templatesJson.add(JsonUtil.createObjectBuilder()
                             .add("id", templateId)
                             .add("name", templateName)
                             .add("folderId", childFolderId)
@@ -454,10 +484,12 @@ public class ArpServiceBean implements java.io.Serializable {
             }
         }
 
-        logger.info("CEDAR folder import complete: childFolders=" + childFolderCount + " imported=" + imported + " failed=" + failed);
-        return Json.createObjectBuilder()
+        logger.info("CEDAR folder import complete: childFolders=" + childFolderCount + " imported=" + imported + " failed=" + failed
+                + " installationVersion=" + installationVersion);
+        return JsonUtil.createObjectBuilder()
                 .add("folderId", folderId)
                 .add("dvIdtf", dvIdtf)
+                .add("installationVersion", installationVersion)
                 .add("childFolders", childFolderCount)
                 .add("imported", imported)
                 .add("failed", failed)
@@ -624,7 +656,16 @@ public class ArpServiceBean implements java.io.Serializable {
      * @return {@code schema:identifier} of the imported metadata block, or null
      */
     String importCedarTemplateIntoDataverse(String dvIdtf, String templateJson) throws Exception {
-        createOrUpdateMdbFromCedarTemplate(dvIdtf, templateJson, false);
+        return importCedarTemplateIntoDataverse(dvIdtf, templateJson, new ArrayList<>());
+    }
+
+    /**
+     * Same as {@link #importCedarTemplateIntoDataverse(String, String)}, and adds to prunedVocabularies
+     * what was removed from the controlled vocabularies.
+     */
+    String importCedarTemplateIntoDataverse(String dvIdtf, String templateJson,
+                                            List<ControlledVocabularyPruner.Result> prunedVocabularies) throws Exception {
+        createOrUpdateMdbFromCedarTemplate(dvIdtf, templateJson, false, prunedVocabularies);
         JsonNode identifierNode = new ObjectMapper().readTree(templateJson).get("schema:identifier");
         String metadataBlockName = identifierNode == null || identifierNode.isNull() ? null : identifierNode.textValue();
         if (metadataBlockName != null && !metadataBlockName.isBlank()) {
@@ -1468,14 +1509,23 @@ public class ArpServiceBean implements java.io.Serializable {
         return conversionResult;
     }
 
-    // This function is copied from edu.harvard.iq.dataverse.api.DatasetFieldServiceApi but modified to process String lists
     public MetadataBlock loadDatasetFields(List<String> lines, String templateName, String templateJson) throws Exception {
+        return loadDatasetFields(lines, templateName, templateJson, new ArrayList<>());
+    }
+
+    // This function is copied from edu.harvard.iq.dataverse.api.DatasetFieldServiceApi but modified to process String lists.
+    // Unlike the original, it also removes the controlled vocabulary values that are not in the template (see
+    // ControlledVocabularyPruner) and adds what it did to prunedVocabularies.
+    public MetadataBlock loadDatasetFields(List<String> lines, String templateName, String templateJson,
+                                           List<ControlledVocabularyPruner.Result> prunedVocabularies) throws Exception {
         ActionLogRecord alr = new ActionLogRecord(ActionLogRecord.ActionType.Admin, "loadDatasetFields");
+        Map<String, Set<String>> vocabularyLabels = new LinkedHashMap<>();
+        Set<String> externalValueFields = new HashSet<>();
         alr.setInfo( templateName );
         String splitBy = "\t";
         int lineNumber = 0;
         DatasetFieldServiceApi.HeaderType header = null;
-        JsonArrayBuilder responseArr = Json.createArrayBuilder();
+        JsonArrayBuilder responseArr = JsonUtil.createArrayBuilder();
         String[] values;
         Gson gson = new Gson();
         JsonObject cedarTemplate = gson.fromJson(templateJson, JsonObject.class);
@@ -1506,7 +1556,7 @@ public class ArpServiceBean implements java.io.Serializable {
                     switch (header) {
                         case METADATABLOCK:
                             var mdb = parseMetadataBlock(values);
-                            responseArr.add( Json.createObjectBuilder()
+                            responseArr.add( JsonUtil.createObjectBuilder()
                                     .add("name", mdb.getName())
                                     .add("type", "MetadataBlock"));
                             // Add/update MetadataBlockArp values
@@ -1523,7 +1573,7 @@ public class ArpServiceBean implements java.io.Serializable {
                         case DATASETFIELD:
                             var dsf = parseDatasetField(values);
                             var fieldName = dsf.getName();
-                            responseArr.add( Json.createObjectBuilder()
+                            responseArr.add( JsonUtil.createObjectBuilder()
                                     .add("name", fieldName)
                                     .add("type", "DatasetField") );
                             // Add/update DatasetFieldTypeArp value
@@ -1558,10 +1608,14 @@ public class ArpServiceBean implements java.io.Serializable {
                             JsonElement cedarDef = cedarFieldJsonDefs.get(fieldName).getAsJsonObject().has("items") ? cedarFieldJsonDefs.get(fieldName).getAsJsonObject().get("items") : cedarFieldJsonDefs.get(fieldName);
                             dsfArp.setHasExternalValues(hasExternalValues(cedarDef.getAsJsonObject()));
                             dsfArp = arpMetadataBlockServiceBean.save(dsfArp);
+                            if (dsfArp.isHasExternalValues()) {
+                                externalValueFields.add(fieldName);
+                            }
                             break;
 
                         case CONTROLLEDVOCABULARY:
-                            responseArr.add( Json.createObjectBuilder()
+                            vocabularyLabels.computeIfAbsent(values[1], name -> new HashSet<>()).add(values[2]);
+                            responseArr.add( JsonUtil.createObjectBuilder()
                                     .add("name", parseControlledVocabulary(values))
                                     .add("type", "Controlled Vocabulary") );
                             break;
@@ -1577,11 +1631,77 @@ public class ArpServiceBean implements java.io.Serializable {
                 throw new Exception("Failed to create or retrieve metadata block: " + templateName);
             }
 
+            vocabularyLabels.forEach((fieldName, labels) -> {
+                DatasetFieldType fieldType = datasetFieldService.findByName(fieldName);
+                // Values of fields with external vocabularies come from the terminology server, not from the template
+                if (fieldType == null || externalValueFields.contains(fieldName) || fieldType.getMetadataBlock() == null
+                        || !templateName.equals(fieldType.getMetadataBlock().getName())) {
+                    return;
+                }
+                prunedVocabularies.add(pruneControlledVocabulary(fieldType, labels));
+            });
+
             return metadataBlock;
             
         } finally {
             actionLogSvc.log(alr);
         }
+    }
+
+    /**
+     * Removes the controlled vocabulary values of the field whose label is not in keptLabels, unless a dataset, a
+     * dataset template or a collection uses them. Those are kept and logged.
+     */
+    ControlledVocabularyPruner.Result pruneControlledVocabulary(DatasetFieldType fieldType, Set<String> keptLabels) {
+        String field = fieldType.getMetadataBlock().getName() + "/" + fieldType.getName();
+        // The values parseControlledVocabulary has just saved must be visible to the queries below
+        em.flush();
+        List<ControlledVocabularyPruner.Value> existing = em.createQuery(
+                        "SELECT o.id, o.strValue FROM ControlledVocabularyValue o WHERE o.datasetFieldType = :fieldType",
+                        Object[].class)
+                .setParameter("fieldType", fieldType)
+                .getResultList().stream()
+                .map(row -> new ControlledVocabularyPruner.Value((Long) row[0], (String) row[1]))
+                .collect(Collectors.toList());
+        Set<Long> usedIds = new HashSet<>();
+        List<?> usedRows = em.createNativeQuery(
+                        "SELECT j.controlledvocabularyvalues_id FROM datasetfield_controlledvocabularyvalue j"
+                                + " JOIN controlledvocabularyvalue v ON v.id = j.controlledvocabularyvalues_id WHERE v.datasetfieldtype_id = ?1"
+                                + " UNION SELECT s.controlledvocabularyvalue_id FROM dataversesubjects s"
+                                + " JOIN controlledvocabularyvalue v ON v.id = s.controlledvocabularyvalue_id WHERE v.datasetfieldtype_id = ?1")
+                .setParameter(1, fieldType.getId())
+                .getResultList();
+        usedRows.forEach(id -> usedIds.add(((Number) id).longValue()));
+
+        ControlledVocabularyPruner.Plan plan = ControlledVocabularyPruner.plan(existing, keptLabels, usedIds);
+        List<Long> remove = plan.remove();
+        for (int start = 0; start < remove.size(); start += 1000) {
+            List<Long> chunk = remove.subList(start, Math.min(start + 1000, remove.size()));
+            em.createQuery("DELETE FROM ControlledVocabAlternate a WHERE a.controlledVocabularyValue.id IN :ids")
+                    .setParameter("ids", chunk)
+                    .executeUpdate();
+            em.createQuery("DELETE FROM ControlledVocabularyValue o WHERE o.id IN :ids")
+                    .setParameter("ids", chunk)
+                    .executeUpdate();
+        }
+        if (!remove.isEmpty()) {
+            // Bulk deletes bypass the persistence context and the shared cache
+            Set<Long> removed = new HashSet<>(remove);
+            if (fieldType.getControlledVocabularyValues() != null) {
+                fieldType.getControlledVocabularyValues().removeIf(cvv -> removed.contains(cvv.getId()));
+            }
+            Cache cache = em.getEntityManagerFactory().getCache();
+            cache.evict(ControlledVocabularyValue.class);
+            cache.evict(ControlledVocabAlternate.class);
+            cache.evict(DatasetFieldType.class);
+            logger.info(field + ": removed " + remove.size() + " controlled vocabulary values that are not in the CEDAR template");
+        }
+        if (!plan.keptInUse().isEmpty()) {
+            logger.warning(field + ": kept " + plan.keptInUse().size()
+                    + " controlled vocabulary values that are not in the CEDAR template because they are in use: "
+                    + String.join("; ", plan.keptInUse()));
+        }
+        return new ControlledVocabularyPruner.Result(field, remove.size(), plan.keptInUse());
     }
 
     //region Copied functions from edu.harvard.iq.dataverse.api.DatasetFieldServiceApi to avoid modifying the base code
@@ -2025,36 +2145,195 @@ public class ArpServiceBean implements java.io.Serializable {
         }
     }
     
+    /**
+     * Sets the translations of one field. A Hungarian text in the template ({@code hunLabel}/{@code hunDescription})
+     * wins. Without one, the value already in hunTranslations (loaded from the language pack) is kept, and the
+     * "(magyarul)" placeholder is only written when there is no Hungarian translation at all.
+     */
     private static void setTranslations(JsonObject actProp, Map<String, String> hunTranslations, Map<String, String> enTranslations) {
         String dftName = getJsonElement(actProp, "schema:name").getAsString().replace(":", ".");
+        String titleKey = String.format("datasetfieldtype.%1$s.title", dftName);
+        String descriptionKey = String.format("datasetfieldtype.%1$s.description", dftName);
 
         //Label
-        if (actProp.has("skos:prefLabel")) {
-            String prefLabel = getJsonElement(actProp, "skos:prefLabel").getAsString();
-            enTranslations.put(String.format("datasetfieldtype.%1$s.title", dftName), prefLabel);
-            hunTranslations.put(String.format("datasetfieldtype.%1$s.title", dftName), prefLabel + " (magyarul)");
-        } else {
-            String name = getJsonElement(actProp, "schema:name").getAsString();
-            enTranslations.put(String.format("datasetfieldtype.%1$s.title", dftName), name);
-            hunTranslations.put(String.format("datasetfieldtype.%1$s.title", dftName), name + " (magyarul)");
-        }
-
-        // Use the Hungarian label if it exists
-        if (actProp.has("hunLabel")) {
-            String hunLabel = getJsonElement(actProp, "hunLabel").getAsString();
-            hunTranslations.put(String.format("datasetfieldtype.%1$s.title", dftName), hunLabel);
-        }
+        String enLabel = actProp.has("skos:prefLabel")
+                ? getJsonElement(actProp, "skos:prefLabel").getAsString()
+                : getJsonElement(actProp, "schema:name").getAsString();
+        enTranslations.put(titleKey, enLabel);
+        setHunTranslation(hunTranslations, titleKey, getHunText(actProp, "hunLabel"), enLabel);
 
         // Help text / tip
         String description = getJsonElement(actProp, "schema:description").getAsString();
-        enTranslations.put(String.format("datasetfieldtype.%1$s.description", dftName), description);
+        enTranslations.put(descriptionKey, description);
+        setHunTranslation(hunTranslations, descriptionKey, getHunText(actProp, "hunDescription"), description);
+    }
 
-        if (actProp.has("hunDescription")) {
-            hunTranslations.put(String.format("datasetfieldtype.%1$s.description", dftName),
-                    actProp.get("hunDescription").getAsString());
-        } else {
-            hunTranslations.put(String.format("datasetfieldtype.%1$s.description", dftName), description + " (magyarul)");
+    private static void setHunTranslation(Map<String, String> hunTranslations, String key, String templateHunText, String enText) {
+        if (templateHunText != null) {
+            hunTranslations.put(key, templateHunText);
+        } else if (!isRealHunTranslation(hunTranslations.get(key))) {
+            hunTranslations.put(key, enText + HUN_PLACEHOLDER_SUFFIX);
         }
+    }
+
+    /**
+     * Appended to the English text when there is no Hungarian translation.
+     */
+    public static final String HUN_PLACEHOLDER_SUFFIX = " (magyarul)";
+
+    private static final Locale HUN_LOCALE = Locale.forLanguageTag("hu");
+
+    /**
+     * False for null, blank and "(magyarul)" placeholder values.
+     */
+    public static boolean isRealHunTranslation(String value) {
+        return value != null && !value.isBlank() && !value.endsWith(HUN_PLACEHOLDER_SUFFIX);
+    }
+
+    /**
+     * The Hungarian text in the given property of a CEDAR template object, or null if it is missing, blank, a
+     * placeholder or the same as the English text. TsvToCedarTemplate used to write the English text as
+     * hunLabel/hunDescription when the hu bundle had no translation, so such values are not translations.
+     */
+    public static String getHunText(JsonObject obj, String property) {
+        String text = getStringProperty(obj, property);
+        if (!isRealHunTranslation(text)) {
+            return null;
+        }
+        String englishText = switch (property) {
+            case "hunLabel" -> Optional.ofNullable(getStringProperty(obj, "skos:prefLabel"))
+                    .orElse(getStringProperty(obj, "schema:name"));
+            case "hunDescription" -> getStringProperty(obj, "schema:description");
+            case "hunName" -> getStringProperty(obj, "schema:name");
+            default -> null;
+        };
+        return text.equals(englishText) ? null : text;
+    }
+
+    private static String getStringProperty(JsonObject obj, String property) {
+        JsonElement value = obj.get(property);
+        return value == null || !value.isJsonPrimitive() ? null : value.getAsString();
+    }
+
+    /**
+     * Looks up key in the Hungarian bundle of the metadata block (the language pack). Returns null if the
+     * hu bundle does not define the key itself: values inherited from the English base bundle and
+     * "(magyarul)" placeholders don't count as translations.
+     */
+    public static String getHunTranslationFromBundle(String metadataBlockName, String key) {
+        if (metadataBlockName == null || metadataBlockName.isBlank() || key == null) {
+            return null;
+        }
+        try {
+            String value = getOwnBundleValue(BundleUtil.getResourceBundle(metadataBlockName, HUN_LOCALE), key);
+            return isRealHunTranslation(value) ? value : null;
+        } catch (MissingResourceException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * The value of key defined in this bundle itself, without falling back to its parent bundles.
+     * Returns null if the bundle is not for the hu language (e.g. there is no hu file and Java fell back to another locale).
+     */
+    private static String getOwnBundleValue(ResourceBundle bundle, String key) {
+        if (!(bundle instanceof PropertyResourceBundle propertyBundle)
+                || !HUN_LOCALE.getLanguage().equals(bundle.getLocale().getLanguage())) {
+            return null;
+        }
+        Object value = propertyBundle.handleGetObject(key);
+        return value instanceof String text ? text : null;
+    }
+
+    /**
+     * Adds {@code hunName}/{@code hunLabel}/{@code hunDescription} from the language pack wherever the template
+     * has none (or only a placeholder). Existing Hungarian texts in the template are kept.
+     *
+     * @return the template JSON with the translations added
+     */
+    public static String addMissingHunTranslations(String templateJson, String metadataBlockName) {
+        return fillMissingHunTranslations(templateJson, metadataBlockName).json();
+    }
+
+    /**
+     * The resource JSON with the missing Hungarian texts added, and how many were added.
+     */
+    public record HunFillResult(String json, int added) {}
+
+    /**
+     * Like {@link #addMissingHunTranslations(String, String)}, and also works for a standalone template element:
+     * its top-level object gets {@code hunLabel}/{@code hunDescription} of its dataset field type, not the
+     * {@code hunName}/{@code hunDescription} of the metadata block.
+     */
+    public static HunFillResult fillMissingHunTranslations(String resourceJson, String metadataBlockName) {
+        JsonObject resource = new Gson().fromJson(resourceJson, JsonObject.class);
+        int added = 0;
+        String type = getStringProperty(resource, "@type");
+        if (type != null && type.endsWith("TemplateElement")) {
+            added += fillFieldHunTexts(resource, metadataBlockName);
+        } else {
+            added += fillHunText(resource, "hunName", metadataBlockName, "metadatablock.displayName") ? 1 : 0;
+            added += fillHunText(resource, "hunDescription", metadataBlockName, "metadatablock.description") ? 1 : 0;
+        }
+        added += addMissingHunTranslationsToProperties(resource, metadataBlockName);
+        // serializeNulls: CEDAR requires keys like pav:createdOn on embedded fields even when they are null,
+        // and Gson drops null members by default, so CEDAR would reject the template
+        Gson gson = new GsonBuilder().setPrettyPrinting().serializeNulls().disableHtmlEscaping().create();
+        return new HunFillResult(gson.toJson(resource), added);
+    }
+
+    private static int fillFieldHunTexts(JsonObject prop, String metadataBlockName) {
+        JsonElement schemaName = prop.get("schema:name");
+        if (schemaName == null || !schemaName.isJsonPrimitive()) {
+            return 0;
+        }
+        String dftName = schemaName.getAsString().replace(":", ".");
+        int added = fillHunText(prop, "hunLabel", metadataBlockName, "datasetfieldtype." + dftName + ".title") ? 1 : 0;
+        added += fillHunText(prop, "hunDescription", metadataBlockName, "datasetfieldtype." + dftName + ".description") ? 1 : 0;
+        return added;
+    }
+
+    private static int addMissingHunTranslationsToProperties(JsonObject container, String metadataBlockName) {
+        JsonObject properties = container.getAsJsonObject("properties");
+        JsonElement order = getJsonElement(container, "_ui.order");
+        if (properties == null || order == null || !order.isJsonArray()) {
+            return 0;
+        }
+        int added = 0;
+        for (JsonElement propNameElement : order.getAsJsonArray()) {
+            JsonElement propElement = properties.get(propNameElement.getAsString());
+            if (propElement == null || !propElement.isJsonObject()) {
+                continue;
+            }
+            JsonObject prop = propElement.getAsJsonObject();
+            if (prop.has("items") && prop.get("items").isJsonObject()) {
+                prop = prop.getAsJsonObject("items");
+            }
+            JsonElement schemaName = prop.get("schema:name");
+            if (schemaName == null || !schemaName.isJsonPrimitive()) {
+                continue;
+            }
+            added += fillFieldHunTexts(prop, metadataBlockName);
+            if (prop.has("properties")) {
+                added += addMissingHunTranslationsToProperties(prop, metadataBlockName);
+            }
+        }
+        return added;
+    }
+
+    /**
+     * @return true if a translation was added
+     */
+    private static boolean fillHunText(JsonObject obj, String property, String metadataBlockName, String bundleKey) {
+        if (getHunText(obj, property) != null) {
+            return false;
+        }
+        String translation = getHunTranslationFromBundle(metadataBlockName, bundleKey);
+        if (translation == null || translation.equals(getStringProperty(obj, property))) {
+            return false;
+        }
+        obj.addProperty(property, translation);
+        return true;
     }
 
     protected MetadataBlock findMetadataBlock(Long id)  {
@@ -2115,6 +2394,12 @@ public class ArpServiceBean implements java.io.Serializable {
 
     public String createOrUpdateMdbFromCedarTemplate(String dvIdtf, String templateJson, boolean skipUpload) throws JsonProcessingException, CedarTemplateErrorsException
     {
+        return createOrUpdateMdbFromCedarTemplate(dvIdtf, templateJson, skipUpload, new ArrayList<>());
+    }
+
+    public String createOrUpdateMdbFromCedarTemplate(String dvIdtf, String templateJson, boolean skipUpload,
+                                                     List<ControlledVocabularyPruner.Result> prunedVocabularies) throws JsonProcessingException, CedarTemplateErrorsException
+    {
         String mdbTsv;
         List<String> lines;
         Set<String> overridePropNames = new HashSet<>();
@@ -2131,11 +2416,15 @@ public class ArpServiceBean implements java.io.Serializable {
             // At this point we must have schema:identifier
             String metadataBlockName = new ObjectMapper().readTree(templateJson).get("schema:identifier").textValue();
 
-            mdbTsv = convertTemplateToDvMdb(templateJson, overridePropNames);
+            // Templates from CEDAR may lack Hungarian texts. Fill them from the language pack, so the stored
+            // template (cedarDefinition) and the generated hu bundle get the real translations, not placeholders.
+            templateJson = addMissingHunTranslations(templateJson, metadataBlockName);
+
+            mdbTsv =convertTemplateToDvMdb(templateJson, overridePropNames);
             lines = List.of(mdbTsv.split("\n"));
             if (!skipUpload) {
                 // Load dataset fields
-                MetadataBlock newMdb = loadDatasetFields(lines, metadataBlockName, templateJson);
+                MetadataBlock newMdb = loadDatasetFields(lines, metadataBlockName, templateJson, prunedVocabularies);
                 
                 // Process any incompatible pairs if needed
                 if (!cedarTemplateErrors.incompatiblePairs.isEmpty()) {
@@ -2180,12 +2469,16 @@ public class ArpServiceBean implements java.io.Serializable {
 
         ResourceBundle resourceBundle = BundleUtil.getResourceBundle(metadataBlockName, Locale.forLanguageTag(locale));
 
-        // Load with current translations
+        // Load with current translations. For hu only keep the keys the hu file itself defines: getKeys() also
+        // returns the keys of the English base bundle, and copying those would save English texts as translations.
         Map<String, String> translations = new TreeMap<>();
         Enumeration<String> keys = resourceBundle.getKeys();
         while (keys.hasMoreElements()) {
             String key = keys.nextElement();
-            translations.put(key, resourceBundle.getString(key));
+            String value = "hu".equals(locale) ? getOwnBundleValue(resourceBundle, key) : resourceBundle.getString(key);
+            if (value != null) {
+                translations.put(key, value);
+            }
         }
         
         return translations;

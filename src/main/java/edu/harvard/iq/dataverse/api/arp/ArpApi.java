@@ -26,7 +26,6 @@ import edu.harvard.iq.dataverse.util.file.CreateDataFileResult;
 import edu.harvard.iq.dataverse.util.json.JsonUtil;
 import edu.harvard.iq.dataverse.util.json.NullSafeJsonBuilder;
 import edu.kit.datamanager.ro_crate.RoCrate;
-import jakarta.json.Json;
 import jakarta.json.JsonReader;
 import jakarta.json.JsonStructure;
 import jakarta.json.JsonValue;
@@ -110,16 +109,16 @@ public class ArpApi extends AbstractApiBean {
         if (jsonString == null) {
             return JsonValue.NULL;
         }
-        try (JsonReader reader = Json.createReader(new java.io.StringReader(jsonString))) {
+        try (JsonReader reader = JsonUtil.createReader(new java.io.StringReader(jsonString))) {
             JsonStructure parsed = reader.read();
             return parsed;
         } catch (RuntimeException ex) {
-            return Json.createValue(jsonString);
+            return JsonUtil.createValue(jsonString);
         }
     }
 
     private jakarta.json.JsonObject withMessage(String message, jakarta.json.JsonObject data) {
-        var b = Json.createObjectBuilder();
+        var b = JsonUtil.createObjectBuilder();
         String payloadMessage = null;
         if (data != null && data.containsKey("message") && data.get("message") != null) {
             JsonValue m = data.get("message");
@@ -144,7 +143,7 @@ public class ArpApi extends AbstractApiBean {
     }
 
     private Response roCrateOk(String message, jakarta.json.JsonObject data) {
-        return Response.ok(Json.createObjectBuilder()
+        return Response.ok(JsonUtil.createObjectBuilder()
                         .add("status", STATUS_OK)
                         .add("data", withMessage(message, data))
                         .build())
@@ -153,7 +152,7 @@ public class ArpApi extends AbstractApiBean {
     }
 
     private Response roCrateOk(String message, jakarta.json.JsonObject data, Map<String, Object> headers) {
-        Response.ResponseBuilder builder = Response.ok(Json.createObjectBuilder()
+        Response.ResponseBuilder builder = Response.ok(JsonUtil.createObjectBuilder()
                         .add("status", STATUS_OK)
                         .add("data", withMessage(message, data))
                         .build())
@@ -637,6 +636,46 @@ public class ArpApi extends AbstractApiBean {
     }
 
     /**
+     * Adds the Hungarian texts of the language pack to a CEDAR template or template element wherever it has none
+     * (hunName, hunLabel, hunDescription). Used by the "ARP Upgrade to Dataverse versions" workflow of the CEDAR
+     * template editor, so the templates on CEDAR get the translations too.
+     *
+     * Requires no authentication, like convertTsvToCedarTemplate.
+     *
+     * @param mdbName the metadata block whose language pack is used, defaults to the schema:identifier of the body
+     * @return {"resource": the resource with the translations, "added": the number of texts added}
+     */
+    @POST
+    @Path("/addHunTranslations")
+    @Consumes("application/json")
+    @Produces("application/json")
+    public Response addHunTranslations(@QueryParam("mdbName") String mdbName, String resourceJson)
+    {
+        try {
+            JsonObject resource = JsonParser.parseString(resourceJson).getAsJsonObject();
+            String blockName = mdbName;
+            if ((blockName == null || blockName.isBlank()) && resource.has("schema:identifier")
+                    && resource.get("schema:identifier").isJsonPrimitive()) {
+                blockName = resource.get("schema:identifier").getAsString();
+            }
+            if (blockName == null || blockName.isBlank()) {
+                return error(BAD_REQUEST, "mdbName is required when the resource has no schema:identifier");
+            }
+            ArpServiceBean.HunFillResult result = ArpServiceBean.fillMissingHunTranslations(resourceJson, blockName);
+            JsonObject response = new JsonObject();
+            response.add("resource", JsonParser.parseString(result.json()));
+            response.addProperty("added", result.added());
+            // Keep null members: CEDAR requires e.g. pav:createdOn on embedded fields even when it is null
+            return Response.ok(new GsonBuilder().serializeNulls().disableHtmlEscaping().create().toJson(response)).build();
+        } catch (JsonParseException | IllegalStateException e) {
+            return error(BAD_REQUEST, "Invalid resource JSON: " + e.getMessage());
+        } catch (Exception e) {
+            logger.log(Level.SEVERE, "Adding Hungarian translations failed", e);
+            return Response.serverError().entity(e.getMessage()).build();
+        }
+    }
+
+    /**
      * Exports a MetadataBlock given as TSV to CEDAR.
      *
      * cedarData
@@ -1006,6 +1045,7 @@ public class ArpApi extends AbstractApiBean {
             @Context ContainerRequestContext crc,
             @QueryParam("version") String version,
             @QueryParam("forceReload") @DefaultValue("false") boolean forceReload,
+            @QueryParam("lang") String lang,
             @PathParam("persistentId") String persistentId) throws WrappedResponse
     {
         // Get the dataset by pid so that we get is actual ID.
@@ -1025,6 +1065,17 @@ public class ArpApi extends AbstractApiBean {
                 if (req.getUser() instanceof PrivateUrlUser) {
                     privateUrlUser = true;
                 }
+            }
+            // A preview URL token only grants access to its own dataset
+            if (privateUrlUser && !dataset.getId().equals(((PrivateUrlUser) req.getUser()).getDatasetId())) {
+                return error(FORBIDDEN, "Insufficient permission.");
+            }
+            // Anonymized preview URL users get the RO-Crate with the anonymized fields withheld
+            List<String> anonymizedFieldNames;
+            try {
+                anonymizedFieldNames = roCrateServiceBean.getAnonymizedFieldNames(req.getUser());
+            } catch (IllegalStateException e) {
+                return error(FORBIDDEN, e.getMessage());
             }
             
             // The opened version is either the version that was requested if that is available to the user or the latest version accessible to the user.
@@ -1085,6 +1136,10 @@ public class ArpApi extends AbstractApiBean {
                             || !permissionService.userOn(authenticatedUser, dataset).has(Permission.EditDataset)
                             || (opened.isReleased() && !dataset.getLatestVersion().equals(opened));
                     t.extra("readonly", readonly);
+                    if (anonymizedFieldNames != null) {
+                        roCrateJson = roCrateServiceBean.anonymize(roCrateJson, anonymizedFieldNames, getRoCrateLocale(lang));
+                        readonly = true;
+                    }
                     if (readonly) {
                         resp = Response.ok(roCrateJson.toString());
                         resp = resp.header("X-Arp-RoCrate-Readonly", true)
@@ -1128,6 +1183,23 @@ public class ArpApi extends AbstractApiBean {
                 }
             }
         }, getRequestUser(crc));
+    }
+
+    /**
+     * Language for texts generated into the RO-Crate (e.g. "withheld" for anonymized fields):
+     * the lang query param sent by AROMA, or the Dataverse UI language of the session (AROMA runs in
+     * an iframe/tab on the same origin, so its requests carry the session cookie).
+     */
+    private Locale getRoCrateLocale(String lang) {
+        String code = lang;
+        if (code == null || code.isBlank()) {
+            try {
+                code = dataverseSession.getLocaleCode();
+            } catch (RuntimeException e) {
+                code = null;
+            }
+        }
+        return (code == null || code.isBlank()) ? Locale.ENGLISH : Locale.forLanguageTag(code.trim());
     }
 
     private boolean needToRegenerate(JsonObject roCrateJson) {
@@ -1426,7 +1498,7 @@ public class ArpApi extends AbstractApiBean {
         if (versionId != null) {
             for (int attempt = 0; attempt < 10; attempt++) {
                 try {
-                    DatasetVersion version = datasetVersionService.findDeep(versionId);
+                    DatasetVersion version = datasetVersionService.find(versionId);
                     if (version != null) {
                         return version;
                     }
@@ -1445,7 +1517,7 @@ public class ArpApi extends AbstractApiBean {
             Dataset dataset = datasetService.findByGlobalId(versionFromUpload.getDataset().getGlobalId().asString());
             if (dataset != null && dataset.getLatestVersion() != null) {
                 try {
-                    return datasetVersionService.findDeep(dataset.getLatestVersion().getId());
+                    return datasetVersionService.find(dataset.getLatestVersion().getId());
                 } catch (RuntimeException ignored) {
                     return dataset.getLatestVersion();
                 }

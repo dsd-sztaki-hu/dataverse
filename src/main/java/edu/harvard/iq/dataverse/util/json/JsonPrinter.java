@@ -1,18 +1,18 @@
 package edu.harvard.iq.dataverse.util.json;
 
 import edu.harvard.iq.dataverse.*;
-import edu.harvard.iq.dataverse.authorization.DataverseRole;
-import edu.harvard.iq.dataverse.authorization.groups.impl.maildomain.MailDomainGroup;
-import edu.harvard.iq.dataverse.authorization.providers.builtin.BuiltinUser;
 import edu.harvard.iq.dataverse.api.Util;
+import edu.harvard.iq.dataverse.authorization.DataverseRole;
 import edu.harvard.iq.dataverse.authorization.Permission;
 import edu.harvard.iq.dataverse.authorization.RoleAssigneeDisplayInfo;
 import edu.harvard.iq.dataverse.authorization.groups.impl.explicit.ExplicitGroup;
 import edu.harvard.iq.dataverse.authorization.groups.impl.ipaddress.IpGroup;
 import edu.harvard.iq.dataverse.authorization.groups.impl.ipaddress.ip.IpAddress;
 import edu.harvard.iq.dataverse.authorization.groups.impl.ipaddress.ip.IpAddressRange;
+import edu.harvard.iq.dataverse.authorization.groups.impl.maildomain.MailDomainGroup;
 import edu.harvard.iq.dataverse.authorization.groups.impl.shib.ShibGroup;
 import edu.harvard.iq.dataverse.authorization.providers.AuthenticationProviderRow;
+import edu.harvard.iq.dataverse.authorization.providers.builtin.BuiltinUser;
 import edu.harvard.iq.dataverse.authorization.users.AuthenticatedUser;
 import edu.harvard.iq.dataverse.authorization.users.User;
 import edu.harvard.iq.dataverse.branding.BrandingUtil;
@@ -21,37 +21,25 @@ import edu.harvard.iq.dataverse.dataaccess.StorageIO;
 import edu.harvard.iq.dataverse.dataset.DatasetType;
 import edu.harvard.iq.dataverse.dataset.DatasetUtil;
 import edu.harvard.iq.dataverse.datasetversionsummaries.*;
-import edu.harvard.iq.dataverse.datavariable.CategoryMetadata;
-import edu.harvard.iq.dataverse.datavariable.DataVariable;
-import edu.harvard.iq.dataverse.datavariable.SummaryStatistic;
-import edu.harvard.iq.dataverse.datavariable.VarGroup;
-import edu.harvard.iq.dataverse.datavariable.VariableCategory;
-import edu.harvard.iq.dataverse.datavariable.VariableMetadata;
-import edu.harvard.iq.dataverse.datavariable.VariableRange;
+import edu.harvard.iq.dataverse.datavariable.*;
 import edu.harvard.iq.dataverse.dataverse.featured.DataverseFeaturedItem;
-import edu.harvard.iq.dataverse.license.License;
 import edu.harvard.iq.dataverse.globus.FileDetailsHolder;
 import edu.harvard.iq.dataverse.harvest.client.HarvestingClient;
+import edu.harvard.iq.dataverse.license.License;
 import edu.harvard.iq.dataverse.privateurl.PrivateUrl;
 import edu.harvard.iq.dataverse.settings.SettingsServiceBean;
 import edu.harvard.iq.dataverse.util.BundleUtil;
 import edu.harvard.iq.dataverse.util.DatasetFieldWalker;
-
-import static edu.harvard.iq.dataverse.util.json.FileVersionDifferenceJsonPrinter.jsonFileVersionDifference;
-import static edu.harvard.iq.dataverse.util.json.NullSafeJsonBuilder.jsonObjectBuilder;
-
 import edu.harvard.iq.dataverse.util.MailUtil;
+import edu.harvard.iq.dataverse.util.StringUtil;
 import edu.harvard.iq.dataverse.workflow.Workflow;
 import edu.harvard.iq.dataverse.workflow.step.WorkflowStepData;
 import java.math.BigDecimal;
+import jakarta.ejb.EJB;
+import jakarta.ejb.Singleton;
+import jakarta.json.*;
 
-import java.io.IOException;
 import java.util.*;
-
-import jakarta.json.Json;
-import jakarta.json.JsonArrayBuilder;
-import jakarta.json.JsonObjectBuilder;
-
 import java.util.function.BiConsumer;
 import java.util.function.BinaryOperator;
 import java.util.function.Function;
@@ -59,6 +47,9 @@ import java.util.function.Supplier;
 import java.util.logging.Logger;
 import java.util.stream.Collector;
 import java.util.stream.Collectors;
+
+import static edu.harvard.iq.dataverse.util.json.FileVersionDifferenceJsonPrinter.jsonFileVersionDifference;
+import static edu.harvard.iq.dataverse.util.json.NullSafeJsonBuilder.jsonObjectBuilder;
 import static java.util.stream.Collectors.toList;
 
 import jakarta.ejb.EJB;
@@ -95,17 +86,22 @@ public class JsonPrinter {
     @EJB
     static InAppNotificationsJsonPrinter inAppNotificationsJsonPrinter;
 
+    @EJB
+    static RoleAssigneeServiceBean roleAssigneeService;
+
     public static void injectSettingsService(SettingsServiceBean ssb,
                                              DatasetFieldServiceBean dfsb,
                                              DataverseFieldTypeInputLevelServiceBean dfils,
                                              DatasetServiceBean ds,
                                              MailServiceBean ms,
-                                             InAppNotificationsJsonPrinter njp) {
+                                             InAppNotificationsJsonPrinter njp,
+                                             RoleAssigneeServiceBean ras) {
             settingsService = ssb;
             datasetFieldService = dfsb;
             datasetService = ds;
             mailService = ms;
             inAppNotificationsJsonPrinter = njp;
+            roleAssigneeService = ras;
     }
 
     public JsonPrinter() {
@@ -115,7 +111,7 @@ public class JsonPrinter {
     public static final BriefJsonPrinter brief = new BriefJsonPrinter();
 
     public static JsonArrayBuilder asJsonArray(Collection<String> strings) {
-        JsonArrayBuilder arr = Json.createArrayBuilder();
+        JsonArrayBuilder arr = JsonUtil.createArrayBuilder();
         for (String s : strings) {
             arr.add(s);
         }
@@ -152,26 +148,41 @@ public class JsonPrinter {
             .add("authenticationProviderId", authenticatedUser.getAuthenticatedUserLookup().getAuthenticationProviderId());
         return builder;
     }
+    public static JsonObjectBuilder json(FileAccessRequest fileAccessRequest) {
+        JsonObjectBuilder builder = json(fileAccessRequest.getRequester())
+                .add("requestState", fileAccessRequest.getStateLabel());
+        return builder;
+    }
 
     public static JsonArrayBuilder jsonRoleAssignments(List<RoleAssignment> roleAssignments) {
-        JsonArrayBuilder bld = Json.createArrayBuilder();
+        JsonArrayBuilder bld = JsonUtil.createArrayBuilder();
         roleAssignments.forEach(roleAssignment -> bld.add(json(roleAssignment)));
         return bld;
     }
 
     public static JsonObjectBuilder json(RoleAssignment ra) {
-        return jsonObjectBuilder()
-                .add("id", ra.getId())
-                .add("assignee", ra.getAssigneeIdentifier())
-                .add("roleId", ra.getRole().getId())
-                .add("roleName", ra.getRole().getName())
-                .add("_roleAlias", ra.getRole().getAlias())
-                .add("privateUrlToken", ra.getPrivateUrlToken())
-                .add("definitionPointId", ra.getDefinitionPoint().getId());
+        JsonObjectBuilder job = jsonObjectBuilder()
+                                    .add("id", ra.getId())
+                                    .add("assignee", ra.getAssigneeIdentifier())
+                                    .add("assigneeName", roleAssigneeService.getRoleAssignee(ra.getAssigneeIdentifier()).getDisplayInfo().getTitle())
+                                    .add("roleId", ra.getRole().getId())
+                                    .add("roleName", ra.getRole().getName())
+                                    .add("roleDescription", ra.getRole().getDescription())
+                                    .add("_roleAlias", ra.getRole().getAlias())
+                                    .add("privateUrlToken", ra.getPrivateUrlToken())
+                                    .add("definitionPointId", ra.getDefinitionPoint().getId())
+                                    .add("definitionPointName", ra.getDefinitionPoint().getDisplayName())
+                                    .add("definitionPointType", ra.getDefinitionPoint().getDtype());
+
+        if (ra.getDefinitionPoint().getGlobalId() != null) {
+            job.add("definitionPointGlobalId", ra.getDefinitionPoint().getGlobalId().toString());
+        }
+
+        return job;
     }
 
     public static JsonArrayBuilder json(Set<Permission> permissions) {
-        JsonArrayBuilder bld = Json.createArrayBuilder();
+        JsonArrayBuilder bld = JsonUtil.createArrayBuilder();
         permissions.forEach(p -> bld.add(p.name()));
         return bld;
     }
@@ -214,8 +225,8 @@ public class JsonPrinter {
         }
 
         if ( ! ranges.isEmpty() ) {
-            JsonArrayBuilder rangesBld = Json.createArrayBuilder();
-            ranges.forEach( r -> rangesBld.add( Json.createArrayBuilder().add(r.get(0)).add(r.get(1))) );
+            JsonArrayBuilder rangesBld = JsonUtil.createArrayBuilder();
+            ranges.forEach( r -> rangesBld.add( JsonUtil.createArrayBuilder().add(r.get(0)).add(r.get(1))) );
             bld.add("ranges", rangesBld );
         }
 
@@ -242,7 +253,7 @@ public class JsonPrinter {
     }
 
     public static JsonArrayBuilder rolesToJson(List<DataverseRole> role) {
-        JsonArrayBuilder bld = Json.createArrayBuilder();
+        JsonArrayBuilder bld = JsonUtil.createArrayBuilder();
         for (DataverseRole r : role) {
             bld.add(JsonPrinter.json(r));
         }
@@ -250,7 +261,7 @@ public class JsonPrinter {
     }
 
     public static <E extends Enum> JsonArrayBuilder enumsToJson(Collection<E> collection) {
-        JsonArrayBuilder arr = Json.createArrayBuilder();
+        JsonArrayBuilder arr = JsonUtil.createArrayBuilder();
         for (E entry : collection) {
             arr.add(entry.name());
         }
@@ -258,7 +269,7 @@ public class JsonPrinter {
     }
 
     public static JsonArrayBuilder jsonDataverseRoles(List<DataverseRole> roles) {
-        JsonArrayBuilder jsonArrayOfDataverseRoles = Json.createArrayBuilder();
+        JsonArrayBuilder jsonArrayOfDataverseRoles = JsonUtil.createArrayBuilder();
         for (DataverseRole role : roles) {
             jsonArrayOfDataverseRoles.add(json(role));
         }
@@ -266,16 +277,19 @@ public class JsonPrinter {
     }
 
     public static JsonObjectBuilder json(DataverseRole role) {
-        JsonObjectBuilder bld = jsonObjectBuilder()
-                .add("alias", role.getAlias())
-                .add("name", role.getName())
-                .add("permissions", JsonPrinter.json(role.permissions()))
-                .add("description", role.getDescription());
-        if (role.getId() != null) {
-            bld.add("id", role.getId());
-        }
-        if (role.getOwner() != null && role.getOwner().getId() != null) {
-            bld.add("ownerId", role.getOwner().getId());
+        JsonObjectBuilder bld = jsonObjectBuilder();
+
+        if (role != null) {
+            bld.add("alias", role.getAlias())
+               .add("name", role.getName())
+               .add("permissions", JsonPrinter.json(role.permissions()))
+               .add("description", role.getDescription());
+            if (role.getId() != null) {
+                bld.add("id", role.getId());
+            }
+            if (role.getOwner() != null && role.getOwner().getId() != null) {
+                bld.add("ownerId", role.getOwner().getId());
+            }
         }
 
         return bld;
@@ -289,7 +303,7 @@ public class JsonPrinter {
         }
 
         if ( wf.getSteps()!=null && !wf.getSteps().isEmpty()) {
-            JsonArrayBuilder arr = Json.createArrayBuilder();
+            JsonArrayBuilder arr = JsonUtil.createArrayBuilder();
             for ( WorkflowStepData stp : wf.getSteps() ) {
                 arr.add( jsonObjectBuilder().add("stepType", stp.getStepType())
                                    .add("provider", stp.getProviderId())
@@ -352,8 +366,12 @@ public class JsonPrinter {
         if (dv.getFilePIDsEnabled() != null) {
             bld.add("filePIDsEnabled", dv.getFilePIDsEnabled());
         }
+        bld.add("guestbookRoot", dv.isGuestbookRoot());
         bld.add("effectiveRequiresFilesToPublishDataset", dv.getEffectiveRequiresFilesToPublishDataset());
         bld.add("isReleased", dv.isReleased());
+        if (dv.isLinked()) {
+            bld.add("isLinked", true);
+        }
 
         List<DataverseFieldTypeInputLevel> inputLevels = dv.getDataverseFieldTypeInputLevels();
         if (!inputLevels.isEmpty()) {
@@ -363,14 +381,27 @@ public class JsonPrinter {
         if (childCount != null) {
             bld.add("childCount", childCount);
         }
+        List<DatasetType> allowedDatasetTypes = dv.getAllowedDatasetTypes();
+        if (allowedDatasetTypes != null && !allowedDatasetTypes.isEmpty()) {
+            JsonArrayBuilder jab = JsonUtil.createArrayBuilder();
+            for (DatasetType datasetType : allowedDatasetTypes) {
+                NullSafeJsonBuilder json = NullSafeJsonBuilder.jsonObjectBuilder()
+                    .add("id", datasetType.getId())
+                    .add("name", datasetType.getName())
+                    .add("displayName", datasetType.getDisplayName())
+                    .add("description", datasetType.getDescription());
+                jab.add(json);
+            }
+            bld.add("allowedDatasetTypes", jab);
+        }
         addDatasetFileCountLimit(dv, bld);
         return bld;
     }
 
     public static JsonObjectBuilder jsonArray(List<Dataverse> dataverses) {
-        JsonObjectBuilder job = Json.createObjectBuilder();
+        JsonObjectBuilder job = JsonUtil.createObjectBuilder();
         job.add("count", dataverses.size());
-        JsonArrayBuilder jsonArrayBuilder = Json.createArrayBuilder();
+        JsonArrayBuilder jsonArrayBuilder = JsonUtil.createArrayBuilder();
         for (Dataverse dataverse : dataverses) {
             NullSafeJsonBuilder jsonObject = NullSafeJsonBuilder.jsonObjectBuilder();
             jsonObject.add("id", dataverse.getId());
@@ -383,7 +414,7 @@ public class JsonPrinter {
     }
 
     public static JsonArrayBuilder json(List<DataverseContact> dataverseContacts) {
-        JsonArrayBuilder jsonArrayOfContacts = Json.createArrayBuilder();
+        JsonArrayBuilder jsonArrayOfContacts = JsonUtil.createArrayBuilder();
         for (DataverseContact dataverseContact : dataverseContacts) {
             NullSafeJsonBuilder contactJsonObject = NullSafeJsonBuilder.jsonObjectBuilder();
             contactJsonObject.add("displayOrder", dataverseContact.getDisplayOrder());
@@ -395,6 +426,106 @@ public class JsonPrinter {
 
     public static JsonObjectBuilder getOwnersFromDvObject(DvObject dvObject){
         return getOwnersFromDvObject(dvObject, null);
+    }
+
+    public static JsonObjectBuilder json(GuestbookResponse gbResponse) {
+        JsonObjectBuilder guestbookResponseObject = jsonObjectBuilder();
+        if (gbResponse != null) {
+            guestbookResponseObject.add("id", gbResponse.getId());
+            guestbookResponseObject.add("dataset", gbResponse.getDataset().getDisplayName());
+            guestbookResponseObject.add("datasetPid", gbResponse.getDataset().getIdentifier());
+            guestbookResponseObject.add("date", format(gbResponse.getResponseTime()));
+            guestbookResponseObject.add("type", gbResponse.getEventType());
+            guestbookResponseObject.add("fileName", gbResponse.getDataFile().getDisplayName());
+            guestbookResponseObject.add("fileId", gbResponse.getDataFile().getId());
+            if (gbResponse.getDataFile().getGlobalId() != null) {
+                guestbookResponseObject.add("filePid", gbResponse.getDataFile().getGlobalId().asString());
+            }
+            if (!StringUtil.isEmpty(gbResponse.getName())) {
+                guestbookResponseObject.add("name", gbResponse.getName());
+            }
+            if (gbResponse.getEmail() != null) {
+                guestbookResponseObject.add("email", gbResponse.getEmail());
+            }
+            if (gbResponse.getInstitution() != null) {
+                guestbookResponseObject.add("institution", gbResponse.getInstitution());
+            }
+            if (gbResponse.getPosition() != null) {
+                guestbookResponseObject.add("position", gbResponse.getPosition());
+            }
+            final List<CustomQuestionResponse> cqResponses = gbResponse.getCustomQuestionResponses();
+            if (cqResponses != null && !cqResponses.isEmpty()) {
+                JsonArrayBuilder customQuestions = JsonUtil.createArrayBuilder();
+                for (CustomQuestionResponse cqResponse : cqResponses) {
+                    JsonObjectBuilder cqObj = jsonObjectBuilder();
+                    cqObj.add("question", cqResponse.getCustomQuestion().getQuestionString());
+                    cqObj.add("response", cqResponse.getResponse());
+                    customQuestions.add(cqObj);
+                }
+                guestbookResponseObject.add("customQuestions", customQuestions);
+            }
+        }
+        return guestbookResponseObject;
+    }
+
+    public static JsonObjectBuilder json(Guestbook guestbook) {
+        JsonObjectBuilder guestbookObject = jsonObjectBuilder();
+        if (guestbook != null) {
+            if (guestbook.getId() != null) {
+                guestbookObject.add("id", guestbook.getId());
+            }
+            guestbookObject.add("name", guestbook.getName());
+            guestbookObject.add("enabled", guestbook.isEnabled());
+            guestbookObject.add("emailRequired", guestbook.isEmailRequired());
+            guestbookObject.add("nameRequired", guestbook.isNameRequired());
+            guestbookObject.add("institutionRequired", guestbook.isInstitutionRequired());
+            guestbookObject.add("positionRequired", guestbook.isPositionRequired());
+            if (guestbook.getUsageCount() != null) {
+                guestbookObject.add("usageCount", guestbook.getUsageCount());
+            }
+            if (guestbook.getResponseCount() != null) {
+                guestbookObject.add("responseCount", guestbook.getResponseCount());
+            }
+            if (guestbook.getCustomQuestions() != null && !guestbook.getCustomQuestions().isEmpty()) {
+                JsonArrayBuilder customQuestions = JsonUtil.createArrayBuilder();
+                for (CustomQuestion cq : guestbook.getCustomQuestions()) {
+                    customQuestions.add(json(cq));
+                }
+                guestbookObject.add("customQuestions", customQuestions);
+            }
+            if (guestbook.getCreateTime() != null) {
+                guestbookObject.add("createTime", format(guestbook.getCreateTime()));
+            }
+            if (guestbook.getDataverse() != null) {
+                guestbookObject.add("dataverseId", guestbook.getDataverse().getId());
+            }
+        }
+        return guestbookObject;
+    }
+    public static JsonObjectBuilder json(CustomQuestion customQuestion) {
+        JsonObjectBuilder customQuestionObject = jsonObjectBuilder();
+        if (customQuestion.getId() != null) {
+            customQuestionObject.add("id", customQuestion.getId());
+        }
+        customQuestionObject.add("question", customQuestion.getQuestionString());
+        customQuestionObject.add("required", customQuestion.isRequired());
+        customQuestionObject.add("displayOrder", customQuestion.getDisplayOrder());
+        customQuestionObject.add("type", customQuestion.getQuestionType());
+        customQuestionObject.add("hidden", customQuestion.isHidden());
+        if (customQuestion.getCustomQuestionValues() != null && !customQuestion.getCustomQuestionValues().isEmpty()) {
+            JsonArrayBuilder customQuestionsValues = JsonUtil.createArrayBuilder();
+            for (CustomQuestionValue value : customQuestion.getCustomQuestionValues()) {
+                JsonObjectBuilder customQuestionValueObject = jsonObjectBuilder();
+                if (value.getId() != null) {
+                    customQuestionValueObject.add("id", value.getId());
+                }
+                customQuestionValueObject.add("value", value.getValueString());
+                customQuestionValueObject.add("displayOrder", value.getDisplayOrder());
+                customQuestionsValues.add(customQuestionValueObject);
+            }
+            customQuestionObject.add("optionValues", customQuestionsValues);
+        }
+        return customQuestionObject;
     }
 
     public static JsonObjectBuilder getOwnersFromDvObject(DvObject dvObject, DatasetVersion dsv) {
@@ -481,7 +612,14 @@ public class JsonPrinter {
                 .add("separator", ds.getSeparator())
                 .add("publisher", BrandingUtil.getInstallationBrandName())
                 .add("publicationDate", ds.getPublicationDateFormattedYYYYMMDD())
+                .add("image_url", ds.getThumbnailUrl())
                 .add("storageIdentifier", ds.getStorageIdentifier());
+        if (ds.getGuestbook() != null) {
+            bld.add("guestbookId", ds.getGuestbook().getId());
+        }
+        if (ds.getTemplate() != null) {
+            bld.add("templateId", ds.getTemplate().getId());
+        }
         addDatasetFileCountLimit(ds, bld);
 
         if (DvObjectContainer.isMetadataLanguageSet(ds.getMetadataLanguage())) {
@@ -491,6 +629,16 @@ public class JsonPrinter {
             bld.add("isPartOf", getOwnersFromDvObject(ds));
         }
         bld.add("datasetType", ds.getDatasetType().getName());
+        if (ds.isLinked()) {
+            bld.add("isLinked", true);
+        }
+
+        JsonArrayBuilder locksArrayBuilder = JsonUtil.createArrayBuilder();
+        for (DatasetLock lock : ds.getLocks()) {
+            locksArrayBuilder.add(lock.getReason().toString());
+        }
+        bld.add("locks", locksArrayBuilder);
+
         return bld;
     }
 
@@ -510,25 +658,30 @@ public class JsonPrinter {
     }
 
     public static JsonObjectBuilder json(FileDetailsHolder ds) {
-        return Json.createObjectBuilder().add(ds.getStorageID() ,
-                Json.createObjectBuilder()
+        return JsonUtil.createObjectBuilder().add(ds.getStorageID() ,
+                JsonUtil.createObjectBuilder()
                 .add("id", ds.getStorageID() )
                 .add("hash", ds.getHash())
                 .add("mime",ds.getMime()));
     }
 
     public static JsonObjectBuilder json(DatasetVersion dsv, boolean includeFiles) {
-        return json(dsv, null, includeFiles, false, true);
+        return json(dsv, null, includeFiles, false, true, false, false);
     }
     public static JsonObjectBuilder json(DatasetVersion dsv, boolean includeFiles, boolean includeMetadataBlocks) {
-        return json(dsv, null, includeFiles, false, includeMetadataBlocks);
+        return json(dsv, null, includeFiles, false, includeMetadataBlocks, false, false);
     }
     public static JsonObjectBuilder json(DatasetVersion dsv, List<String> anonymizedFieldTypeNamesList,
                                          boolean includeFiles, boolean returnOwners) {
-        return  json( dsv,  anonymizedFieldTypeNamesList, includeFiles,  returnOwners,true);
+        return  json(dsv, anonymizedFieldTypeNamesList, includeFiles, returnOwners, true, false, false);
     }
     public static JsonObjectBuilder json(DatasetVersion dsv, List<String> anonymizedFieldTypeNamesList,
         boolean includeFiles, boolean returnOwners, boolean includeMetadataBlocks) {
+        return json(dsv,  anonymizedFieldTypeNamesList, includeFiles,  returnOwners, includeMetadataBlocks, false, false);
+    }
+
+    public static JsonObjectBuilder json(DatasetVersion dsv, List<String> anonymizedFieldTypeNamesList,
+        boolean includeFiles, boolean returnOwners, boolean includeMetadataBlocks, boolean forExportDataProvider, boolean ignoreSettingExcludeEmailFromExport) {
         Dataset dataset = dsv.getDataset();
         JsonObjectBuilder bld = jsonObjectBuilder()
                 .add("id", dsv.getId()).add("datasetId", dataset.getId())
@@ -552,6 +705,12 @@ public class JsonPrinter {
                 .add("publicationDate", dataset.getPublicationDateFormattedYYYYMMDD())
                 .add("citationDate", dataset.getCitationDateFormattedYYYYMMDD())
                 .add("versionNote", dsv.getVersionNote());
+        if (dsv.getDataset().isLinked()) {
+            bld.add("isLinked", true);
+        }
+        if (dataset.getGuestbook() != null) {
+            bld.add("guestbookId", dataset.getGuestbook().getId());
+        }
         addDatasetFileCountLimit(dataset, bld);
 
         License license = DatasetUtil.getLicense(dsv);
@@ -577,16 +736,14 @@ public class JsonPrinter {
                 .add("studyCompletion", dsv.getTermsOfUseAndAccess().getStudyCompletion())
                 .add("fileAccessRequest", dsv.getTermsOfUseAndAccess().isFileAccessRequest());
         if(includeMetadataBlocks) {
-            bld.add("metadataBlocks", (anonymizedFieldTypeNamesList != null) ?
-                    jsonByBlocks(dsv.getDatasetFields(), anonymizedFieldTypeNamesList)
-                    : jsonByBlocks(dsv.getDatasetFields())
-            );
+            bld.add("metadataBlocks",
+                    jsonByBlocks(dsv.getDatasetFields(), anonymizedFieldTypeNamesList, ignoreSettingExcludeEmailFromExport));
         }
         if(returnOwners){
             bld.add("isPartOf", getOwnersFromDvObject(dataset));
         }
         if (includeFiles) {
-            bld.add("files", jsonFileMetadatas(dsv.getFileMetadatas()));
+            bld.add("files", jsonFileMetadatas(dsv.getFileMetadatas(), forExportDataProvider));
         }
 
         return bld;
@@ -611,6 +768,22 @@ public class JsonPrinter {
         return bld;
     }
 
+    public static JsonObjectBuilder datasetAsJsonForDTO(DatasetVersion dsv) {
+        return datasetAsJsonForDTO(dsv, true);
+    }
+    
+    /**
+     * Same as above, but gives an option to skip the file-level info
+     * @param dsv
+     * @param includeFiles
+     * @return 
+     */
+    public static JsonObjectBuilder datasetAsJsonForDTO(DatasetVersion dsv, boolean includeFiles) {
+        JsonObjectBuilder jsonForDTO = JsonPrinter.json(dsv.getDataset());
+        jsonForDTO.add("datasetVersion", versionAsJsonForDTO(dsv, includeFiles));
+        return jsonForDTO;
+    }
+    
     /**
      * Export formats such as DDI require the citation to be included. See
      * https://github.com/IQSS/dataverse/issues/2579 for more on DDI export.
@@ -619,34 +792,20 @@ public class JsonPrinter {
      * to the regular `json` method for DatasetVersion? Will anything break?
      * Unit tests for that method could not be found.
      */
-    public static JsonObjectBuilder jsonWithCitation(DatasetVersion dsv, boolean includeFiles) {
-        JsonObjectBuilder dsvWithCitation = JsonPrinter.json(dsv, includeFiles);
+    private static JsonObjectBuilder versionAsJsonForDTO(DatasetVersion dsv, boolean includeFiles) {
+        JsonObjectBuilder dsvWithCitation = JsonPrinter.json(dsv, null, includeFiles, false, true, true, false);
         dsvWithCitation.add("citation", dsv.getCitation());
         return dsvWithCitation;
     }
 
-    /**
-     * Export formats such as DDI require the persistent identifier components
-     * such as "protocol", "authority" and "identifier" to be included so we
-     * create a JSON object we can convert to a DatasetDTO which can include a
-     * DatasetVersionDTO, which has all the metadata fields we need to export.
-     * See https://github.com/IQSS/dataverse/issues/2579 for more on DDI export.
-     *
-     * @todo Instead of having this separate method, should "datasetVersion" be
-     * added to the regular `json` method for Dataset? Will anything break? Unit
-     * tests for that method could not be found. If we keep this method as-is
-     * should the method be renamed?
-     */
-    public static JsonObjectBuilder jsonAsDatasetDto(DatasetVersion dsv) {
-        JsonObjectBuilder datasetDtoAsJson = JsonPrinter.json(dsv.getDataset());
-        datasetDtoAsJson.add("datasetVersion", jsonWithCitation(dsv, true));
-        return datasetDtoAsJson;
-    }
-
     public static JsonArrayBuilder jsonFileMetadatas(Collection<FileMetadata> fmds) {
-        JsonArrayBuilder filesArr = Json.createArrayBuilder();
+        return jsonFileMetadatas(fmds, false);
+    }
+    
+    public static JsonArrayBuilder jsonFileMetadatas(Collection<FileMetadata> fmds, boolean forExportDataProvider) {
+        JsonArrayBuilder filesArr = JsonUtil.createArrayBuilder();
         for (FileMetadata fmd : fmds) {
-            filesArr.add(JsonPrinter.json(fmd));
+            filesArr.add(JsonPrinter.json(fmd, false, false, forExportDataProvider));
         }
 
         return filesArr;
@@ -664,15 +823,15 @@ public class JsonPrinter {
     }
 
     public static JsonObjectBuilder jsonByBlocks(List<DatasetField> fields) {
-        return jsonByBlocks(fields, null);
+        return jsonByBlocks(fields, null, false);
     }
 
-    public static JsonObjectBuilder jsonByBlocks(List<DatasetField> fields, List<String> anonymizedFieldTypeNamesList) {
+    public static JsonObjectBuilder jsonByBlocks(List<DatasetField> fields, List<String> anonymizedFieldTypeNamesList, boolean ignoreSettingExcludeEmailFromExport) {
         JsonObjectBuilder blocksBld = jsonObjectBuilder();
 
         for (Map.Entry<MetadataBlock, List<DatasetField>> blockAndFields : DatasetField.groupByBlock(fields).entrySet()) {
             MetadataBlock block = blockAndFields.getKey();
-            blocksBld.add(block.getName(), JsonPrinter.json(block, blockAndFields.getValue(), anonymizedFieldTypeNamesList));
+            blocksBld.add(block.getName(), JsonPrinter.json(block, blockAndFields.getValue(), anonymizedFieldTypeNamesList, ignoreSettingExcludeEmailFromExport));
         }
         return blocksBld;
     }
@@ -690,14 +849,23 @@ public class JsonPrinter {
     }
 
     public static JsonObjectBuilder json(MetadataBlock block, List<DatasetField> fields, List<String> anonymizedFieldTypeNamesList) {
+        return json(block, fields, anonymizedFieldTypeNamesList, false);
+    }
+
+    public static JsonObjectBuilder json(MetadataBlock block, List<DatasetField> fields, List<String> anonymizedFieldTypeNamesList, boolean ignoreSettingExcludeEmailFromExport) {
         JsonObjectBuilder blockBld = jsonObjectBuilder();
 
         blockBld.add("displayName", block.getDisplayName());
         blockBld.add("name", block.getName());
 
-        final JsonArrayBuilder fieldsArray = Json.createArrayBuilder();
+        final JsonArrayBuilder fieldsArray = JsonUtil.createArrayBuilder();
         Map<Long, JsonObject> cvocMap = (datasetFieldService==null) ? new HashMap<Long, JsonObject>() :datasetFieldService.getCVocConf(true);
-        DatasetFieldWalker.walk(fields, settingsService, cvocMap, new DatasetFieldsToJson(fieldsArray, anonymizedFieldTypeNamesList));
+        List<DatasetFieldType.FieldType> excludedFieldTypeList = new ArrayList<>();
+        // Exclude the Email field or override the exclusion of the Email field type based on the settings ExcludeEmailFromExport and ignoreSettingExcludeEmailFromExport
+        if ((settingsService != null) && settingsService.isTrueForKey(SettingsServiceBean.Key.ExcludeEmailFromExport, false) && !ignoreSettingExcludeEmailFromExport) {
+            excludedFieldTypeList.add(DatasetFieldType.FieldType.EMAIL);
+        }
+        DatasetFieldWalker.walk(fields, excludedFieldTypeList, cvocMap, new DatasetFieldsToJson(fieldsArray, anonymizedFieldTypeNamesList));
 
         blockBld.add("fields", fieldsArray);
         return blockBld;
@@ -708,7 +876,7 @@ public class JsonPrinter {
     }
 
     public static JsonArrayBuilder json(List<MetadataBlock> metadataBlocks, boolean returnDatasetFieldTypes, boolean printOnlyDisplayedOnCreateDatasetFieldTypes, Dataverse ownerDataverse, DatasetType datasetType) {
-        JsonArrayBuilder arrayBuilder = Json.createArrayBuilder();
+        JsonArrayBuilder arrayBuilder = JsonUtil.createArrayBuilder();
         for (MetadataBlock metadataBlock : metadataBlocks) {
             arrayBuilder.add(returnDatasetFieldTypes ? json(metadataBlock, printOnlyDisplayedOnCreateDatasetFieldTypes, ownerDataverse, datasetType) : brief.json(metadataBlock));
         }
@@ -729,7 +897,7 @@ public class JsonPrinter {
         if (dfv.isEmpty()) {
             return null;
         } else {
-            JsonArrayBuilder fieldArray = Json.createArrayBuilder();
+            JsonArrayBuilder fieldArray = JsonUtil.createArrayBuilder();
             Map<Long, JsonObject> cvocMap = (datasetFieldService==null) ? new HashMap<Long, JsonObject>() :datasetFieldService.getCVocConf(true);
             DatasetFieldWalker.walk(dfv, new DatasetFieldsToJson(fieldArray), cvocMap);
             JsonArray out = fieldArray.build();
@@ -752,7 +920,7 @@ public class JsonPrinter {
         List<DatasetFieldType> datasetFieldTypesList = metadataBlock.getDatasetFieldTypes();
         Set<DatasetFieldType> datasetFieldTypes = filterOutDuplicateDatasetFieldTypes(datasetFieldTypesList);
 
-        JsonObjectBuilder fieldsBuilder = Json.createObjectBuilder();
+        JsonObjectBuilder fieldsBuilder = JsonUtil.createObjectBuilder();
         
         for (DatasetFieldType datasetFieldType : datasetFieldTypes) {
             if (!datasetFieldType.isChild()) {
@@ -791,7 +959,7 @@ public class JsonPrinter {
     }
 
     public static JsonArrayBuilder jsonDatasetFieldTypes(List<DatasetFieldType> fields) {
-        JsonArrayBuilder fieldsJson = Json.createArrayBuilder();
+        JsonArrayBuilder fieldsJson = JsonUtil.createArrayBuilder();
         for (DatasetFieldType field : fields) {
             fieldsJson.add(JsonPrinter.json(field));
         }
@@ -824,7 +992,7 @@ public class JsonPrinter {
         if (fld.isControlledVocabulary()) {
             // If the field has a controlled vocabulary,
             // add all values to the resulting JSON
-            JsonArrayBuilder jab = Json.createArrayBuilder();
+            JsonArrayBuilder jab = JsonUtil.createArrayBuilder();
             for (ControlledVocabularyValue cvv : fld.getControlledVocabularyValues()) {
                 jab.add(cvv.getStrValue());
             }
@@ -860,6 +1028,10 @@ public class JsonPrinter {
     }
 
     public static JsonObjectBuilder json(FileMetadata fmd, boolean returnOwners, boolean printDatasetVersion) {
+        return json(fmd, returnOwners, printDatasetVersion, false);
+    }
+    
+    public static JsonObjectBuilder json(FileMetadata fmd, boolean returnOwners, boolean printDatasetVersion, boolean forExportDataProvider) {
         NullSafeJsonBuilder builder = jsonObjectBuilder();
 
                 // deprecated: .add("category", fmd.getCategory())
@@ -875,7 +1047,7 @@ public class JsonPrinter {
                 .add("version", fmd.getVersion())
                 .add("datasetVersionId", fmd.getDatasetVersion().getId())
                 .add("categories", getFileCategories(fmd))
-                .add("dataFile", JsonPrinter.json(fmd.getDataFile(), fmd, false, returnOwners));
+                .add("dataFile", JsonPrinter.json(fmd.getDataFile(), fmd, forExportDataProvider, returnOwners));
 
         if (printDatasetVersion) {
             builder.add("datasetVersion", json(fmd.getDatasetVersion(), false));
@@ -906,14 +1078,14 @@ public class JsonPrinter {
     }
 
     public static JsonObjectBuilder json(DataFile df, FileMetadata fileMetadata, boolean forExportDataProvider, boolean returnOwners) {
-        // File names are no longer stored in the DataFile entity; 
-        // (they are instead in the FileMetadata (as "labels") - this way 
-        // the filename can change between versions... 
-        // It does appear that for some historical purpose we still need the
-        // filename in the file DTO (?)... We rely on it to be there for the 
-        // DDI export, for example. So we need to make sure this is is the 
-        // *correct* file name - i.e., that it comes from the right version. 
-        // (TODO...? L.A. 4.5, Aug 7 2016)
+        return json(df, fileMetadata, forExportDataProvider, returnOwners, false);
+    }
+
+    public static JsonObjectBuilder jsonDatafileWithDatatableForExport(DataFile df, FileMetadata fileMetadata) {
+        return json(df, fileMetadata, true, false, true);
+    }
+    
+    public static JsonObjectBuilder json(DataFile df, FileMetadata fileMetadata, boolean forExportDataProvider, boolean returnOwners, boolean includeVariables) {
         String fileName = null;
 
         if (fileMetadata == null){
@@ -977,14 +1149,18 @@ public class JsonPrinter {
          * The restricted state was not included prior to #9175 so to avoid backward
          * incompatability, it is now only added when generating json for the
          * InternalExportDataProvider fileDetails.
+         * [update]: more fields have been added below that are only there
+         * when the json is requested by the InternalExportDataProvider.
          */
         if (forExportDataProvider) {
             builder.add("restricted", df.isRestricted())
-            .add("fileMetadataId", fileMetadata.getId())
-            .add("dataTables", df.getDataTables().isEmpty() ? null : JsonPrinter.jsonDT(df.getDataTables()))
-            .add("varGroups", fileMetadata.getVarGroups().isEmpty()
-                    ? JsonPrinter.jsonVarGroup(fileMetadata.getVarGroups())
-                    : null);
+                    .add("fileMetadataId", fileMetadata.getId())
+                    .add("dataTables", df.getDataTables().isEmpty() ? null : jsonDT(df.getDataTables(), includeVariables));
+            if (includeVariables) {
+                builder.add("varGroups", fileMetadata.getVarGroups().isEmpty()
+                        ? JsonPrinter.jsonVarGroup(fileMetadata.getVarGroups())
+                        : null);
+            }
         }
         if (returnOwners){
             builder.add("isPartOf", getOwnersFromDvObject(df, fileMetadata.getDatasetVersion()));
@@ -993,26 +1169,28 @@ public class JsonPrinter {
     }
 
     //Started from https://github.com/RENCI-NRIG/dataverse/, i.e. https://github.com/RENCI-NRIG/dataverse/commit/2b5a1225b42cf1caba85e18abfeb952171c6754a
-    public static JsonArrayBuilder jsonDT(List<DataTable> ldt) {
-        JsonArrayBuilder ldtArr = Json.createArrayBuilder();
+    public static JsonArrayBuilder jsonDT(List<DataTable> ldt, boolean includeVariables) {
+        JsonArrayBuilder ldtArr = JsonUtil.createArrayBuilder();
         for(DataTable dt: ldt){
-            ldtArr.add(JsonPrinter.json(dt));
+            ldtArr.add(JsonPrinter.json(dt, includeVariables));
         }
         return ldtArr;
     }
 
-    public static JsonObjectBuilder json(DataTable dt) {
-        return jsonObjectBuilder()
+    public static JsonObjectBuilder json(DataTable dt, boolean includeVariables) {
+        JsonObjectBuilder builder = jsonObjectBuilder()
                 .add("varQuantity", dt.getVarQuantity())
                 .add("caseQuantity", dt.getCaseQuantity())
                 .add("recordsPerCase", dt.getRecordsPerCase())
-                .add("UNF", dt.getUnf())
-                .add("dataVariables", JsonPrinter.jsonDV(dt.getDataVariables()))
-                ;
+                .add("UNF", dt.getUnf());
+        if (includeVariables) {
+            builder.add("dataVariables", JsonPrinter.jsonDV(dt.getDataVariables()));
+        }
+        return builder;
     }
 
     public static JsonArrayBuilder jsonDV(List<DataVariable> dvl) {
-        JsonArrayBuilder varArr = Json.createArrayBuilder();
+        JsonArrayBuilder varArr = JsonUtil.createArrayBuilder();
         if(dvl!=null){
             for (DataVariable dv: dvl){
                 varArr.add(JsonPrinter.json(dv));
@@ -1039,6 +1217,16 @@ public class JsonPrinter {
             .add("fileEndPosition", dv.getFileEndPosition())
             .add("recordSegmentNumber", dv.getRecordSegmentNumber())
             .add("numberOfDecimalPoints",dv.getNumberOfDecimalPoints())
+             // TODO: This potentially is a design flaw and huge code smell.
+             //       VariableMetadata is versioned by (FileMetadata,DatasetVersion) in the (DataVariable,FileMetadata) pair.
+             //       This is wrong output, as we were only interested in the one version we asked for.
+             //       This is wasteful, as we load unrelated versions of the variable metadata.
+             //       (For datasets with many variables and many versions, this is very bad.)
+             //       This also leads to N+1 query expansions, as in the printing code we look for related entities id's and details.
+             //       There are two code path leading to this: a) from exporting, b) from api.Files.getFileDataTables().
+             //       -> For exports, we only are interested in a single dataset / file metadata version.
+             //       -> For the API call we probably want the full details? It seems SPA related - not sure if they should provide a version.
+             //
             .add("variableMetadata",jsonVarMetadata(dv.getVariableMetadatas()))
             .add("invalidRanges", dv.getInvalidRanges().isEmpty() ? null : JsonPrinter.jsonInvalidRanges(dv.getInvalidRanges()))
             .add("summaryStatistics", dv.getSummaryStatistics().isEmpty() ? null : JsonPrinter.jsonSumStat(dv.getSummaryStatistics()))
@@ -1047,8 +1235,8 @@ public class JsonPrinter {
     }
 
     private static JsonArrayBuilder jsonInvalidRanges(Collection<VariableRange> invalidRanges) {
-        JsonArrayBuilder invRanges = Json.createArrayBuilder();
-        JsonObjectBuilder job = Json.createObjectBuilder();
+        JsonArrayBuilder invRanges = JsonUtil.createArrayBuilder();
+        JsonObjectBuilder job = JsonUtil.createObjectBuilder();
         for (VariableRange vr: invalidRanges){
             job.add("beginValue", vr.getBeginValue())
             .add("hasBeginValueType", vr.getBeginValueType()!=null)
@@ -1068,8 +1256,8 @@ public class JsonPrinter {
     }
 
     private static JsonObjectBuilder jsonSumStat(Collection<SummaryStatistic> sumStat){
-        //JsonArrayBuilder sumStatArr = Json.createArrayBuilder();
-        JsonObjectBuilder sumStatObj = Json.createObjectBuilder();
+        //JsonArrayBuilder sumStatArr = JsonUtil.createArrayBuilder();
+        JsonObjectBuilder sumStatObj = JsonUtil.createObjectBuilder();
         for (SummaryStatistic stat: sumStat){
             String label = stat.getTypeLabel()==null ? "unknown":stat.getTypeLabel();
             sumStatObj.add(label, stat.getValue());
@@ -1079,10 +1267,10 @@ public class JsonPrinter {
 
 
     private static JsonArrayBuilder jsonCatStat(Collection<VariableCategory> catStat){
-        JsonArrayBuilder catArr = Json.createArrayBuilder();
+        JsonArrayBuilder catArr = JsonUtil.createArrayBuilder();
 
         for (VariableCategory stat: catStat){
-            JsonObjectBuilder catStatObj = Json.createObjectBuilder();
+            JsonObjectBuilder catStatObj = JsonUtil.createObjectBuilder();
             catStatObj.add("label", stat.getLabel())
                       .add("value", stat.getValue())
                       .add("isMissing", stat.isMissing());
@@ -1095,10 +1283,10 @@ public class JsonPrinter {
     }
 
     private static JsonArrayBuilder jsonVarGroup(List<VarGroup> varGroups) {
-        JsonArrayBuilder vgArr = Json.createArrayBuilder();
+        JsonArrayBuilder vgArr = JsonUtil.createArrayBuilder();
         for (VarGroup vg : varGroups) {
             JsonObjectBuilder vgJson = jsonObjectBuilder().add("id", vg.getId()).add("label", vg.getLabel());
-            JsonArrayBuilder jab = Json.createArrayBuilder();
+            JsonArrayBuilder jab = JsonUtil.createArrayBuilder();
             for (DataVariable dvar : vg.getVarsInGroup()) {
                 jab.add(dvar.getId());
             }
@@ -1109,7 +1297,7 @@ public class JsonPrinter {
     }
 
     private static JsonArrayBuilder jsonVarMetadata(Collection<VariableMetadata> varMetadatas) {
-        JsonArrayBuilder vmArr = Json.createArrayBuilder();
+        JsonArrayBuilder vmArr = JsonUtil.createArrayBuilder();
         for (VariableMetadata vm : varMetadatas) {
             JsonObjectBuilder vmJson = jsonObjectBuilder()
                     .add("id", vm.getId())
@@ -1124,13 +1312,13 @@ public class JsonPrinter {
                     .add("universe", vm.getUniverse())
                     .add("notes", vm.getNotes())
                     .add("categoryMetadatas",json(vm.getCategoriesMetadata()));
-            JsonArrayBuilder jab = Json.createArrayBuilder();
+            JsonArrayBuilder jab = JsonUtil.createArrayBuilder();
         }
         return vmArr;
     }
 
     private static JsonArrayBuilder json(Collection<CategoryMetadata> categoriesMetadata) {
-        JsonArrayBuilder cmArr = Json.createArrayBuilder();
+        JsonArrayBuilder cmArr = JsonUtil.createArrayBuilder();
         for(CategoryMetadata cm: categoriesMetadata) {
             JsonObjectBuilder job = jsonObjectBuilder()
                     .add("wFreq", cm.getWfreq())
@@ -1182,7 +1370,7 @@ public class JsonPrinter {
         if (categories == null || categories.isEmpty()) {
             return null;
         }
-        JsonArrayBuilder fileCategories = Json.createArrayBuilder();
+        JsonArrayBuilder fileCategories = JsonUtil.createArrayBuilder();
         for (String category : categories) {
             fileCategories.add(category);
         }
@@ -1197,7 +1385,7 @@ public class JsonPrinter {
         if (tags == null || tags.isEmpty()) {
             return null;
         }
-        JsonArrayBuilder tabularTags = Json.createArrayBuilder();
+        JsonArrayBuilder tabularTags = JsonUtil.createArrayBuilder();
         for (DataFileTag tag : tags) {
             String label = tag.getTypeLabel();
             if (label != null) {
@@ -1205,6 +1393,18 @@ public class JsonPrinter {
             }
         }
         return tabularTags;
+    }
+
+    public static JsonObjectBuilder jsonLocallyFairRoleAssignees(Dataverse dataverse) {
+        JsonArrayBuilder assignees = JsonUtil.createArrayBuilder();
+        dataverse.getLocallyFAIRRoleAssigneeIdentifiers().stream()
+                .sorted()
+                .forEach(assignees::add);
+
+        return JsonUtil.createObjectBuilder()
+                .add("dataverseId", dataverse.getId())
+                .add("dataverseAlias", dataverse.getAlias())
+                .add("locallyFairRoleAssignees", assignees);
     }
 
     private static class DatasetFieldsToJson implements DatasetFieldWalker.Listener {
@@ -1225,7 +1425,7 @@ public class JsonPrinter {
         public void startField(DatasetField f) {
             objectStack.push(jsonObjectBuilder());
             // Invariant: all values are multiple. Differentiation between multiple and single is done at endField.
-            valueArrStack.push(Json.createArrayBuilder());
+            valueArrStack.push(JsonUtil.createArrayBuilder());
 
             DatasetFieldType typ = f.getDatasetFieldType();
             objectStack.peek().add("typeName", typ.getName());
@@ -1236,7 +1436,7 @@ public class JsonPrinter {
         @Override
         public void addExpandedValuesArray(DatasetField f) {
             // Invariant: all values are multiple. Differentiation between multiple and single is done at endField.
-            valueArrStack.push(Json.createArrayBuilder());
+            valueArrStack.push(JsonUtil.createArrayBuilder());
         }
 
         @Override
@@ -1288,7 +1488,7 @@ public class JsonPrinter {
 
         @Override
         public void startCompoundValue(DatasetFieldCompoundValue dsfcv) {
-            valueArrStack.push(Json.createArrayBuilder());
+            valueArrStack.push(JsonUtil.createArrayBuilder());
         }
 
         @Override
@@ -1330,7 +1530,7 @@ public class JsonPrinter {
     }
 
     public static JsonObjectBuilder json( ExplicitGroup eg ) {
-        JsonArrayBuilder ras = Json.createArrayBuilder();
+        JsonArrayBuilder ras = JsonUtil.createArrayBuilder();
             for (String u : eg.getContainedRoleAssgineeIdentifiers()) {
                 ras.add(u);
             }
@@ -1344,7 +1544,7 @@ public class JsonPrinter {
     }
 
     public static JsonArrayBuilder jsonDataverseFacets(List<DataverseFacet> dataverseFacets) {
-        JsonArrayBuilder dataverseFacetsJson = Json.createArrayBuilder();
+        JsonArrayBuilder dataverseFacetsJson = JsonUtil.createArrayBuilder();
         for(DataverseFacet facet: dataverseFacets) {
             dataverseFacetsJson.add(json(facet));
         }
@@ -1390,7 +1590,7 @@ public class JsonPrinter {
 
             @Override
             public Supplier<JsonArrayBuilder> supplier() {
-                return () -> Json.createArrayBuilder();
+                return () -> JsonUtil.createArrayBuilder();
             }
 
             @Override
@@ -1401,7 +1601,7 @@ public class JsonPrinter {
             @Override
             public BinaryOperator<JsonArrayBuilder> combiner() {
                 return (jab1, jab2) -> {
-                    JsonArrayBuilder retVal = Json.createArrayBuilder();
+                    JsonArrayBuilder retVal = JsonUtil.createArrayBuilder();
                     jab1.build().forEach(retVal::add);
                     jab2.build().forEach(retVal::add);
                     return retVal;
@@ -1421,7 +1621,7 @@ public class JsonPrinter {
     }
 
     public static JsonObjectBuilder json(Map<String, Long> map) {
-        JsonObjectBuilder jsonObjectBuilder = Json.createObjectBuilder();
+        JsonObjectBuilder jsonObjectBuilder = JsonUtil.createObjectBuilder();
         for (Map.Entry<String, Long> mapEntry : map.entrySet()) {
             jsonObjectBuilder.add(mapEntry.getKey(), mapEntry.getValue());
         }
@@ -1429,7 +1629,7 @@ public class JsonPrinter {
     }
 
     public static JsonObjectBuilder jsonFileCountPerAccessStatusMap(Map<FileSearchCriteria.FileAccessStatus, Long> map) {
-        JsonObjectBuilder jsonObjectBuilder = Json.createObjectBuilder();
+        JsonObjectBuilder jsonObjectBuilder = JsonUtil.createObjectBuilder();
         for (Map.Entry<FileSearchCriteria.FileAccessStatus, Long> mapEntry : map.entrySet()) {
             jsonObjectBuilder.add(mapEntry.getKey().toString(), mapEntry.getValue());
         }
@@ -1437,7 +1637,7 @@ public class JsonPrinter {
     }
 
     public static JsonObjectBuilder jsonFileCountPerTabularTagNameMap(Map<DataFileTag.TagType, Long> map) {
-        JsonObjectBuilder jsonObjectBuilder = Json.createObjectBuilder();
+        JsonObjectBuilder jsonObjectBuilder = JsonUtil.createObjectBuilder();
         for (Map.Entry<DataFileTag.TagType, Long> mapEntry : map.entrySet()) {
             jsonObjectBuilder.add(mapEntry.getKey().toString(), mapEntry.getValue());
         }
@@ -1468,7 +1668,7 @@ public class JsonPrinter {
             @Override
             public Function<ArrayList<JsonObjectBuilder>, JsonArrayBuilder> finisher() {
                 return (l) -> {
-                  JsonArrayBuilder bld = Json.createArrayBuilder();
+                  JsonArrayBuilder bld = JsonUtil.createArrayBuilder();
                   l.forEach( bld::add );
                   return bld;
                 };
@@ -1491,7 +1691,7 @@ public class JsonPrinter {
 
     public static JsonObjectBuilder getChecksumTypeAndValue(DataFile.ChecksumType checksumType, String checksumValue) {
         if (checksumType != null) {
-            return Json.createObjectBuilder()
+            return JsonUtil.createObjectBuilder()
                     .add("type", checksumType.toString())
                     .add("value", checksumValue);
         } else {
@@ -1521,8 +1721,8 @@ public class JsonPrinter {
     public static JsonObjectBuilder jsonLinkset(Dataset ds) {
         return jsonObjectBuilder()
                 .add("anchor", ds.getPersistentURL())
-                .add("cite-as", Json.createArrayBuilder().add(jsonObjectBuilder().add("href", ds.getPersistentURL())))
-                .add("type", Json.createArrayBuilder().add(jsonObjectBuilder().add("href", "https://schema.org/AboutPage")))
+                .add("cite-as", JsonUtil.createArrayBuilder().add(jsonObjectBuilder().add("href", ds.getPersistentURL())))
+                .add("type", JsonUtil.createArrayBuilder().add(jsonObjectBuilder().add("href", "https://schema.org/AboutPage")))
                 .add("author", ds.getPersistentURL())
                 .add("protocol", ds.getProtocol())
                 .add("authority", ds.getAuthority())
@@ -1550,7 +1750,7 @@ public class JsonPrinter {
     }
 
     public static JsonArrayBuilder jsonDataverseFieldTypeInputLevels(List<DataverseFieldTypeInputLevel> inputLevels) {
-        JsonArrayBuilder jsonArrayOfInputLevels = Json.createArrayBuilder();
+        JsonArrayBuilder jsonArrayOfInputLevels = JsonUtil.createArrayBuilder();
         for (DataverseFieldTypeInputLevel inputLevel : inputLevels) {
             NullSafeJsonBuilder inputLevelJsonObject = NullSafeJsonBuilder.jsonObjectBuilder();
             inputLevelJsonObject.add("datasetFieldTypeName", inputLevel.getDatasetFieldType().getName());
@@ -1573,7 +1773,7 @@ public class JsonPrinter {
     }
 
     public static JsonArrayBuilder dvstsJson(Collection<DatasetVersionStorageSite> dsvstCollection) {
-        JsonArrayBuilder bld = Json.createArrayBuilder();
+        JsonArrayBuilder bld = JsonUtil.createArrayBuilder();
         for(DatasetVersionStorageSite dsvst: dsvstCollection){
             bld.add(json(dsvst));
         }
@@ -1581,7 +1781,7 @@ public class JsonPrinter {
     }
 
     public static JsonArrayBuilder jsonDataverseInputLevels(List<DataverseFieldTypeInputLevel> inputLevels) {
-        JsonArrayBuilder inputLevelsArrayBuilder = Json.createArrayBuilder();
+        JsonArrayBuilder inputLevelsArrayBuilder = JsonUtil.createArrayBuilder();
         for (DataverseFieldTypeInputLevel inputLevel : inputLevels) {
             inputLevelsArrayBuilder.add(jsonDataverseInputLevel(inputLevel));
         }
@@ -1598,7 +1798,7 @@ public class JsonPrinter {
     }
 
     public static JsonArrayBuilder jsonDataverseFeaturedItems(List<DataverseFeaturedItem> dataverseFeaturedItems) {
-        JsonArrayBuilder featuredItemsArrayBuilder = Json.createArrayBuilder();
+        JsonArrayBuilder featuredItemsArrayBuilder = JsonUtil.createArrayBuilder();
         for (DataverseFeaturedItem dataverseFeaturedItem : dataverseFeaturedItems) {
             featuredItemsArrayBuilder.add(json(dataverseFeaturedItem));
         }
@@ -1637,7 +1837,7 @@ public class JsonPrinter {
     }
 
     public static JsonArrayBuilder jsonTemplates(List<Template> templates) {
-        JsonArrayBuilder templatesArrayBuilder = Json.createArrayBuilder();
+        JsonArrayBuilder templatesArrayBuilder = JsonUtil.createArrayBuilder();
         for (Template template : templates) {
             templatesArrayBuilder.add(jsonTemplate(template));
         }
@@ -1682,10 +1882,10 @@ public class JsonPrinter {
     }
 
     public static JsonArrayBuilder jsonTemplateInstructions(Map<String, String> templateInstructions) {
-        JsonArrayBuilder jsonArrayBuilder = Json.createArrayBuilder();
+        JsonArrayBuilder jsonArrayBuilder = JsonUtil.createArrayBuilder();
 
         for (Map.Entry<String, String> entry : templateInstructions.entrySet()) {
-            JsonObjectBuilder instructionObject = Json.createObjectBuilder()
+            JsonObjectBuilder instructionObject = JsonUtil.createObjectBuilder()
                     .add("instructionField", entry.getKey())
                     .add("instructionText", entry.getValue());
             jsonArrayBuilder.add(instructionObject);
@@ -1707,7 +1907,7 @@ public class JsonPrinter {
     }
 
     public static JsonArrayBuilder json(List<UserNotification> notifications, AuthenticatedUser authenticatedUser, boolean inAppNotificationFormat) {
-        JsonArrayBuilder notificationsArray = Json.createArrayBuilder();
+        JsonArrayBuilder notificationsArray = JsonUtil.createArrayBuilder();
 
         for (UserNotification notification : notifications) {
             NullSafeJsonBuilder notificationJson = jsonObjectBuilder();
@@ -1746,11 +1946,11 @@ public class JsonPrinter {
 
     public static JsonArrayBuilder jsonLanguage(Map<String, String> langMap) {
         // returns an array of metadatalanguages
-        return Json.createArrayBuilder(langMap.entrySet().stream().map(entry -> jsonLanguage(entry.getKey(), entry.getValue())).toList());
+        return JsonUtil.createArrayBuilder(langMap.entrySet().stream().map(entry -> jsonLanguage(entry.getKey(), entry.getValue())).toList());
     }
     
     public static JsonArrayBuilder jsonDatasetVersionSummaries(List<DatasetVersionSummary> summaries) {
-        JsonArrayBuilder arrayBuilder = Json.createArrayBuilder();
+        JsonArrayBuilder arrayBuilder = JsonUtil.createArrayBuilder();
         summaries.stream()
                 .filter(Objects::nonNull)
                 .map(JsonPrinter::json)
@@ -1792,7 +1992,7 @@ public class JsonPrinter {
     }
 
     public static JsonArrayBuilder jsonFileVersionSummaries(List<FileVersionDifference> differences) {
-        JsonArrayBuilder arrayBuilder = Json.createArrayBuilder();
+        JsonArrayBuilder arrayBuilder = JsonUtil.createArrayBuilder();
         differences.stream()
                 .filter(Objects::nonNull)
                 .map(diff -> jsonFileVersionDifference(diff).build())
